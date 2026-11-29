@@ -1,7 +1,6 @@
 # NonSteamApps' tests in containers, run from the repository's root: docker compose run --rm SERVICE
 #
-#   unit        unit tests on Ubuntu 26.04's Python, as CI runs them
-#   unit-py38   unit tests on Python 3.8, the oldest that NonSteamApps supports
+#   unit        unit tests on Ubuntu 26.04's Python, 3.14, as CI runs them, the oldest NonSteamApps supports
 #   lint        ShellCheck, pyflakes and a compile of the artwork tool
 #   sandbox     tests/sandbox.sh: install, launch, update and uninstall with stand-ins
 #   steamos     unit tests and tests/sandbox.sh on SteamOS's own packages
@@ -42,9 +41,6 @@ services:
   unit:
     <<: *ci
     command: python3 -m unittest discover -s tests
-  unit-py38:
-    <<: *ci
-    command: python3.8 -m unittest discover -s tests
   lint:
     <<: *ci
     command: tests/containers/lint.sh

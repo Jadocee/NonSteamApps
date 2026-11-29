@@ -377,8 +377,8 @@ def fake_account(home: Path) -> accounts.Account:
 
 
 def fake_polkit(policy: Path) -> polkit.Polkit:
-    """polkit's actions as seen through tests/fakes/pkaction and tests/fakes/sudo, under the folder ``environment`` names."""
-    return polkit.Polkit(policy, sudo=str(FAKES / "sudo"), pkaction=str(FAKES / "pkaction"))
+    """polkit's actions as seen through tests/fakes/sudo, under the folder ``environment`` names."""
+    return polkit.Polkit(policy, sudo=str(FAKES / "sudo"))
 
 
 def environment(home: Path, flatpak: FakeFlatpak, extra_path: str = "", wall: "FakeFirewall" = None) -> dict:

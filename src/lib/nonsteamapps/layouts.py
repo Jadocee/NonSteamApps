@@ -405,8 +405,7 @@ class Shift:
 class Layout:
     """A layout made from Valve's ``base`` layout for the Deck, with ``change`` applied to each group it keeps.
 
-    ``replaces`` are the slugs it had in earlier versions, whose files go when it is written or removed. ``shift``
-    is a mode shift, built from another of Valve's layouts on the device.
+    ``shift`` is a mode shift, built from another of Valve's layouts on the device.
     """
 
     slug: str
@@ -415,15 +414,11 @@ class Layout:
     base: str
     change: Change
     revision: str = "1"
-    replaces: Tuple[str, ...] = ()
     shift: Optional[Shift] = None
 
     def file_name(self, kind: str, slug: str = "") -> str:
         return f"{kind}_{PREFIX}{slug or self.slug}.vdf"
 
-    def retired(self, directory: Path) -> List[Path]:
-        """The files written under the slugs in ``replaces``."""
-        return sorted(path for slug in self.replaces for path in Path(directory).glob(self.file_name("controller_*", slug)))
 
 
 BROWSER = Layout(
@@ -457,7 +452,6 @@ EMULATOR = Layout(
     base="controller_neptune_gamepad+mouse.vdf",
     change=_emulator,
     revision="4",
-    replaces=("kytyps5",),
     shift=Shift(VIEW, "controller_neptune_webbrowser.vdf", ("right_joystick", "button_diamond"), _windows),
 )
 JELLYFIN = Layout(
@@ -680,8 +674,6 @@ def install(root: Path, layout: Layout) -> List[str]:
         if current != text:
             atomic_write_bytes(path, text.encode("utf-8"))
             written.append(path.name)
-    for path in layout.retired(directory):
-        path.unlink()
     return written
 
 
@@ -689,7 +681,7 @@ def remove(root: Path, layout: Layout) -> List[str]:
     """Delete the files :func:`install` wrote for ``layout``; return their names."""
     directory = controllers.templates_dir(root)
     removed = []
-    for path in [*sorted(directory.glob(layout.file_name("controller_*"))), *layout.retired(directory)]:
+    for path in sorted(directory.glob(layout.file_name("controller_*"))):
         path.unlink()
         removed.append(path.name)
     return removed

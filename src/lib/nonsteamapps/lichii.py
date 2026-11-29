@@ -1,8 +1,8 @@
 """NonSteamApps' own copy of Lichii, an emulator for Nintendo Switch and Switch 2 games that builds on Eden.
 
-Lichii publishes no Flatpak and signs nothing: each change to its source publishes a GitHub prerelease, tagged
-``build-N``, whose Linux builds include self-contained AppImages. NonSteamApps installs the newest release that has
-one, after checking the download's size and SHA-256 against what GitHub's API records for the file (see
+Lichii publishes no Flatpak and signs nothing: its changes publish GitHub releases tagged ``build-N``, whose Linux
+builds include self-contained AppImages, and it marks the newest Latest. NonSteamApps installs that release, or else
+the newest that has an AppImage, after checking the download's size and SHA-256 against what GitHub's API records for the file (see
 :mod:`builds`), keeps the build before it for :meth:`Runtime.rollback`, and runs the AppImage as it is. Of the two
 x86-64 AppImages it takes the one built with profile-guided optimisation, as Lichii's release notes recommend.
 Lichii's project also publishes its icon and artwork for Steam's library (``dist/branding``), which NonSteamApps
@@ -57,7 +57,8 @@ def describe(tag: str) -> str:
 def newest_build(releases: Sequence[object], repo: str = REPO) -> Build:
     """The newest of ``releases`` (GitHub's list, newest first) with Lichii's x86-64 AppImage, which must carry a SHA-256.
 
-    Lichii publishes every build as a prerelease, so prereleases count; drafts do not.
+    Prereleases count, as Lichii published its builds as prereleases until it began to mark its newest build Latest,
+    which :meth:`builds.Builds.latest` prefers; drafts and tags other than ``build-<n>`` do not.
     """
     for release in releases:
         if not isinstance(release, dict) or release.get("draft"):

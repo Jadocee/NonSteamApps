@@ -79,7 +79,6 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual((element.controller, signal.controller), ("Element (NonSteamApps)", "Signal (NonSteamApps)"))
         self.assertEqual((element.fullscreen_class, signal.fullscreen_class), ("element", "signal"))
         self.assertEqual((element.hide_menu_bar, signal.hide_menu_bar), (True, True))
-        self.assertEqual(element.profile.changes, (("2.34.0", apps.JsonSettings("electron-config.json", (("warnBeforeExit", False), ("autoHideMenuBar", True)))),))
 
     def test_localsend_has_no_sign_in_so_every_account_shares_its_settings(self):
         localsend = apps.by_id("localsend")
@@ -242,7 +241,7 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual((app.flatpak, app.browser, app.system), ("", None, None))
         tv = (("MainDialog", "theme", "1"), ("Launcher", "grid_view", "true"), ("Launcher", "grid_icon_width", "256"))
         self.assertEqual(app.release.settings, (apps.IniSettings("Kyty.ini", (("MainDialog", "check_updates_on_startup", "false"), *tv)),))
-        self.assertEqual(app.release.changes, (("2.23.0", apps.IniSettings("Kyty.ini", tv)), ("2.25.0", apps.KYTY_GAMES)))
+        self.assertEqual(app.release.changes, (("2.25.0", apps.KYTY_GAMES),))
         self.assertEqual(app.game_mode_env, (("QT_QPA_PLATFORM", "xcb"), ("SDL_VIDEO_DRIVER", "x11")))
         self.assertEqual((app.controller, app.fullscreen_class), ("Emulator (NonSteamApps)", "nonsteamapps-kytyps5"))
         self.assertEqual(app.tv_scale.variables(1.5), {"QT_SCALE_FACTOR": "1.5"})
@@ -390,54 +389,29 @@ class ProfileTests(unittest.TestCase):
         shared = json.loads((app_home / "config/VacuumTube/config.json").read_text())
         self.assertTrue(shared["dearrow"] and shared["no_window_decorations"])
 
-    def test_existing_vacuumtube_folders_get_the_window_and_guide_settings_once(self):
+    def test_an_existing_vacuumtube_folder_keeps_its_settings_until_an_install(self):
         youtube = apps.by_id("youtube")
         app_home = youtube.home(self.home)
         folder = app_home / "config/VacuumTube-steam-111"
         folder.mkdir(parents=True)
         settings = folder / "config.json"
-        settings.write_text(json.dumps({"sponsorblock": False, "fullscreen": False, "no_window_decorations": False, "volume": 80}))
+        settings.write_text(json.dumps({"sponsorblock": False, "fullscreen": False, "volume": 80}))
         youtube.profile.prepare(app_home, 111, lambda options: 0)
-        self.assertEqual(
-            json.loads(settings.read_text()),
-            {"sponsorblock": False, "fullscreen": True, "no_window_decorations": True, "volume": 80, "disabled_tabs": ["shorts", "podcasts"],
-             **{f"sponsorblock_skip_{category}": True for category in ("selfpromo", "interaction", "intro", "outro", "preview", "hook")},
-             "userstyles": True},
-        )
-        self.assertEqual(json.loads((folder / "nonsteamapps.json").read_text()), {"changes": ["2.11.0", "2.21.0", "2.22.0"]})
-        settings.write_text(json.dumps({"fullscreen": False, "disabled_tabs": [], "sponsorblock_skip_outro": False}))
-        youtube.profile.prepare(app_home, 111, lambda options: 0)
-        self.assertEqual(json.loads(settings.read_text()), {"fullscreen": False, "disabled_tabs": [], "sponsorblock_skip_outro": False})
-
-    def test_folders_set_up_before_2_21_0_skip_the_new_segments_once_and_keep_the_rest(self):
-        youtube = apps.by_id("youtube")
-        app_home = youtube.home(self.home)
-        folder = app_home / "config/VacuumTube-steam-111"
-        folder.mkdir(parents=True)
-        (folder / "nonsteamapps.json").write_text(json.dumps({"changes": ["2.11.0"]}))
-        settings = folder / "config.json"
-        settings.write_text(json.dumps({"sponsorblock": False, "sponsorblock_skip_sponsor": False, "sponsorblock_skip_filler": True}))
-        youtube.profile.prepare(app_home, 111, lambda options: 0)
+        self.assertEqual(json.loads(settings.read_text()), {"sponsorblock": False, "fullscreen": False, "volume": 80})
+        self.assertFalse((folder / "nonsteamapps.json").exists())
+        self.assertEqual(youtube.profile.reset(app_home), [folder])
         data = json.loads(settings.read_text())
-        self.assertEqual(
-            [data[key] for key in ("sponsorblock", "sponsorblock_skip_sponsor", "sponsorblock_skip_filler", "sponsorblock_skip_outro", "sponsorblock_skip_selfpromo")],
-            [False, False, True, True, True],
-        )
-        self.assertNotIn("fullscreen", data)
-        self.assertEqual(json.loads((folder / "nonsteamapps.json").read_text()), {"changes": ["2.11.0", "2.21.0", "2.22.0"]})
+        self.assertEqual((data["sponsorblock"], data["fullscreen"], data["userstyles"], data["volume"]), (True, True, True, 80))
 
-    def test_a_damaged_vacuumtube_config_is_left_for_vacuumtube_and_changed_later(self):
+    def test_a_damaged_vacuumtube_config_is_left_for_vacuumtube(self):
         youtube = apps.by_id("youtube")
         app_home = youtube.home(self.home)
         folder = app_home / "config/VacuumTube-steam-111"
         folder.mkdir(parents=True)
         (folder / "config.json").write_text("{")
         youtube.profile.prepare(app_home, 111, lambda options: 0)
+        self.assertEqual(youtube.profile.reset(app_home), [])
         self.assertEqual((folder / "config.json").read_text(), "{")
-        self.assertFalse((folder / "nonsteamapps.json").exists())
-        (folder / "config.json").write_text("{}")
-        youtube.profile.prepare(app_home, 111, lambda options: 0)
-        self.assertTrue(json.loads((folder / "config.json").read_text())["fullscreen"])
 
     def test_each_prism_folder_starts_set_up_for_a_tv_and_shares_minecrafts_downloads(self):
         prism = apps.by_id("prism")
@@ -490,11 +464,9 @@ class ProfileTests(unittest.TestCase):
         folder, shared = app_home / "config/VacuumTube-steam-111", app_home / "config/VacuumTube"
         for path in (folder, shared):
             (path / "config.json").write_text(json.dumps({"sponsorblock": False, "disabled_tabs": [], "volume": 80}))
-        (folder / "nonsteamapps.json").unlink()
         self.assertEqual(youtube.profile.reset(app_home), [folder])
         data = json.loads((folder / "config.json").read_text())
         self.assertEqual((data["sponsorblock"], data["disabled_tabs"], data["fullscreen"], data["volume"]), (True, ["shorts", "podcasts"], True, 80))
-        self.assertEqual(json.loads((folder / "nonsteamapps.json").read_text()), {"changes": ["2.11.0", "2.21.0", "2.22.0"]})
         self.assertFalse(json.loads((shared / "config.json").read_text())["sponsorblock"])
         self.assertEqual(youtube.profile.reset(app_home, shared=True), [shared])
         self.assertEqual(youtube.profile.reset(app_home, shared=True), [])
@@ -741,6 +713,12 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue(settings.apply(home))
         self.assertEqual(json.loads(current.read_text()), {"flutter.ls_whats_new": "1.18.2", "flutter.ls_theme": "dark", "flutter.ls_color": "oled"})
         current.unlink()
+        self.assertTrue(apps.wants_version(settings))
+        self.assertTrue(apps.seen_as(settings, "1.19.0").apply(home))
+        self.assertEqual(json.loads(current.read_text())["flutter.ls_whats_new"], "1.19.0")
+        self.assertIs(apps.seen_as(settings, ""), settings)
+        self.assertIs(apps.seen_as(apps.DISCORD_SETTINGS, "1.0.171"), apps.DISCORD_SETTINGS)
+        current.unlink()
         current.parent.rmdir()
         legacy = home / "data/localsend_app/shared_preferences.json"
         legacy.parent.mkdir(parents=True)
@@ -814,7 +792,7 @@ class IniSettingsTests(unittest.TestCase):
     def test_kytyps5_gets_steams_gamepad_and_1080p_only_where_the_user_kept_its_defaults(self):
         path = self.folder / "Kyty.ini"
         mapping = ", ".join(f'"{entry}"' for entry in apps.KYTY_PAD)
-        defaults = ("trophy_duration_seconds=6\nshader_optimization_type=Performance\nshader_log_folder=_Shaders\n"
+        defaults = ("trophy_duration_seconds=6\nshader_log_folder=_Shaders\n"
                     "command_buffer_dump_folder=_Buffers\nprintf_output_file=_kyty.txt\n")
         self.assertEqual(len(apps.KYTY_PAD), 17)
         self.assertNotIn("Pad:GyroToggle=Back", apps.KYTY_PAD)

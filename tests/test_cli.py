@@ -78,8 +78,6 @@ class CliTestCase(unittest.TestCase):
         self.downloads = {}
         patches.append(mock.patch("nonsteamapps.artwork.fetch", side_effect=self.download_icon))
         patches.append(mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("the tests reach no network")))
-        self.restart_remote = mock.MagicMock(return_value=True)
-        patches.append(mock.patch("nonsteamapps.remote.restart", self.restart_remote))
         self.reload_cecd = mock.MagicMock(return_value=True)
         patches.append(mock.patch("nonsteamapps.remote.reload_cecd", self.reload_cecd))
         for patch in patches:
@@ -510,10 +508,15 @@ class LaunchTests(CliTestCase):
         self.assertEqual(argv, [self.fake.command, "run", "org.localsend.localsend_app"])
         settings = self.home / ".var/app/org.localsend.localsend_app/data/org.localsend.localsend_app/shared_preferences.json"
         self.assertEqual(json.loads(settings.read_text())["flutter.ls_color"], "oled")
+        self.assertEqual(json.loads(settings.read_text())["flutter.ls_whats_new"], "1.18.2")
         settings.write_text(json.dumps({"flutter.ls_theme": "light", "flutter.ls_color": "localsend"}))
         self.launch("localsend", "--steam-account", str(ALPHA))
         self.assertEqual(json.loads(settings.read_text()), {"flutter.ls_theme": "light", "flutter.ls_color": "localsend"})
         redirect.assert_called_once_with(self.paths.log("localsend"))
+        self.install("localsend")
+        settings.unlink()
+        self.launch("localsend", "--steam-account", str(ALPHA))
+        self.assertEqual(json.loads(settings.read_text())["flutter.ls_whats_new"], self.flatpak.installed()["org.localsend.localsend_app"].version)
 
     def test_bitwarden_starts_with_each_accounts_folder_and_its_tokens_on_disk(self):
         argv, _ = self.launch("bitwarden", "--steam-account", str(ALPHA))
@@ -1103,17 +1106,12 @@ class BitwardenLinkTests(CliTestCase):
         self.assertEqual(self.run_cli("uninstall", "--yes"), 0, self.errors)
         self.assertEqual(self.host(own), theirs)
 
-    def test_a_declined_question_an_old_polkit_or_a_missing_password_leave_the_action_out(self):
+    def test_a_declined_question_or_a_missing_password_leave_the_action_out(self):
         answers = mock.patch("nonsteamapps.ui.confirm", side_effect=lambda question, default=False, unattended=None: "polkit" not in question)
         with answers:
             self.install("bitwarden")
         self.assertFalse(self.policy().exists())
         self.assertIn("Bitwarden unlocks with its master password or PIN; to add the action, run the installer again", self.errors)
-        with mock.patch.dict(os.environ, {"FAKE_PKACTION_VERSION": "124"}):
-            self.install("bitwarden")
-        self.assertFalse(self.policy().exists())
-        self.assertIn(f"This system's polkit reads no actions from {self.policy().parent}, so Bitwarden unlocks with its master password or PIN",
-                      self.errors)
         with mock.patch.dict(os.environ, {"FAKE_SUDO_FAIL": "1"}):
             self.install("bitwarden")
         self.assertIn("Could not add Bitwarden's polkit action (sudo: a password is required)", self.errors)
@@ -1263,25 +1261,18 @@ class SteamPlayTests(CliTestCase):
         self.assertNotIn(str(appid), compat.config_file(self.root).read_text())
         self.assertEqual(compat.forced(self.root, [1245620]), {1245620: "proton_9"})
 
-    def test_the_tv_remotes_daemon_stops_typing_the_controllers_presses_and_gets_its_settings_back(self):
+    def test_plasma_remote_controllers_gets_back_what_nonsteamapps_up_to_2_52_turned_off(self):
         settings = self.home / ".config" / "plasma-remotecontrollersrc"
         self.install("localsend")
         self.assertFalse(settings.exists())
-        self.units.mkdir()
-        (self.units / "plasma-remotecontrollers.service").write_text("[Unit]\n")
-        settings.write_text("[General]\nEnableCEC=true\n")
-        self.install("localsend")
-        self.assertEqual(settings.read_text(), "[General]\nEnableCEC=true\nEnableJoystick=false\nEnableEvdev=false\n")
-        self.assertIn("Plasma Remote Controllers, which reads the TV's remote, no longer types the controllers' presses as keys as well", self.errors)
-        self.assertEqual(self.restart_remote.call_count, 1)
-        settings.write_text("[General]\nEnableCEC=true\nEnableJoystick=true\nEnableEvdev=false\n")
+        settings.write_text("[General]\nEnableCEC=true\nEnableJoystick=false\nEnableEvdev=false\n")
+        (self.paths.state / remote.RECORD).write_text(json.dumps({"EnableJoystick": "true", "EnableEvdev": None}))
         self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
-        self.assertIn("EnableJoystick=true", settings.read_text())
-        self.install("localsend")
-        self.assertIn("EnableJoystick=false", settings.read_text())
-        self.assertEqual(self.run_cli("uninstall", "--yes"), 0, self.errors)
         self.assertEqual(settings.read_text(), "[General]\nEnableCEC=true\nEnableJoystick=true\n")
-        self.assertIn("Put back Plasma Remote Controllers' own settings for controllers", self.errors)
+        self.assertIn("Put back Plasma Remote Controllers' own settings for controllers, which SteamOS no longer uses", self.errors)
+        self.assertFalse((self.paths.state / remote.RECORD).exists())
+        self.install("localsend")
+        self.assertEqual(settings.read_text(), "[General]\nEnableCEC=true\nEnableJoystick=true\n")
 
     def test_cecd_stops_pressing_keys_for_the_tvs_own_menus_and_gets_its_mappings_back(self):
         fragment = self.home / ".config" / remote.CECD_FRAGMENT
@@ -1459,47 +1450,20 @@ class HeliumAppTests(CliTestCase):
         self.assertEqual((profile / "WidevineCdm").resolve(), runtime.widevine.resolve())
         redirect.assert_called_once_with(self.paths.log("primevideo"))
 
-    def test_proton_mail_and_calendar_share_one_sign_in_for_each_account_and_calendars_moves_in(self):
-        self.install("protoncalendar")
-        calendar, shared = self.paths.profiles / "protoncalendar", self.paths.profiles / "proton"
-        (calendar / str(BETA) / "Default").mkdir(parents=True)
-        (calendar / str(BETA) / "Default" / "Cookies").write_bytes(b"signed in")
-        program = Path(self.tmp.name) / "helium"
-        _fakes.sleeper(program)
-        running = _fakes.sleeping(program)
-        self.addCleanup(running.wait)
-        self.addCleanup(running.kill)
-        (calendar / str(ALPHA)).mkdir()
-        (calendar / str(ALPHA) / "SingletonLock").symlink_to(f"steamdeck-{running.pid}")
-        self.install("protonmail")
-        self.assertIn("Proton Mail and Proton Calendar now share one Helium profile for each Steam account, so one sign-in serves them", self.errors)
-        self.assertEqual((shared / str(BETA) / "Default" / "Cookies").read_bytes(), b"signed in")
-        self.assertTrue((calendar / str(ALPHA)).is_dir())
+    def test_proton_mail_and_calendar_share_one_sign_in_for_each_account(self):
+        self.install("protonmail", "protoncalendar")
+        shared = self.paths.profiles / "proton"
         for app, url in (("protonmail", "https://mail.proton.me/"), ("protoncalendar", "https://calendar.proton.me/")):
             argv, _ = self.launch(app, "--steam-account", str(BETA))
             self.assertEqual((argv[1], argv[-1]), (f"--user-data-dir={shared / str(BETA)}", url))
-        running.kill()
-        running.wait()
-        argv, _ = self.launch("protonmail", "--steam-account", str(ALPHA))
-        self.assertEqual(argv[1], f"--user-data-dir={shared / str(ALPHA)}")
-        self.assertFalse(calendar.exists())
-        self.assertFalse((shared / str(ALPHA) / "SingletonLock").is_symlink())
+        (shared / str(BETA) / "Default").mkdir(parents=True, exist_ok=True)
+        (shared / str(BETA) / "Default" / "Cookies").write_bytes(b"signed in")
+        self.assertFalse((self.paths.profiles / "protonmail").exists() or (self.paths.profiles / "protoncalendar").exists())
         self.assertEqual(self.run_cli("remove", "protonmail", "--purge", "--yes"), 0, self.errors)
         self.assertIn("Proton Mail's sign-ins stay, as Proton Calendar shares them", self.errors)
         self.assertTrue((shared / str(BETA) / "Default" / "Cookies").is_file())
         self.assertEqual(self.run_cli("remove", "protoncalendar", "--purge", "--yes"), 0, self.errors)
         self.assertFalse(shared.exists())
-
-    def test_the_profile_used_last_moves_in_when_both_proton_apps_kept_one(self):
-        self.install("protonmail", "protoncalendar")
-        for app, when in (("protonmail", 1000), ("protoncalendar", 2000)):
-            profile = self.paths.profiles / app / str(ALPHA)
-            profile.mkdir(parents=True)
-            (profile / "Local State").write_text(json.dumps({"from": app}))
-            os.utime(profile / "Local State", (when, when))
-        self.launch("protonmail", "--steam-account", str(ALPHA))
-        self.assertEqual(json.loads((self.paths.profiles / "proton" / str(ALPHA) / "Local State").read_text())["from"], "protoncalendar")
-        self.assertTrue((self.paths.profiles / "protonmail" / str(ALPHA)).is_dir())
 
     def test_helium_joins_desktop_modes_menu_and_taskbar_and_leaves_them_when_removed(self):
         layout = self.paths.plasma_layout
@@ -1863,7 +1827,7 @@ class KytyTests(CliTestCase):
         settings = (home / "Kyty.ini").read_text()
         for line in ("check_updates_on_startup=false", "theme=1", "grid_view=true", "grid_icon_width=256"):
             self.assertIn(line + "\n", settings)
-        self.assertEqual(json.loads((home / "nonsteamapps.json").read_text()), {"changes": ["2.23.0", "2.25.0"]})
+        self.assertEqual(json.loads((home / "nonsteamapps.json").read_text()), {"changes": ["2.25.0"]})
         self.assertIn('\nhost_input_mapping="Pad:Cross=South", ', settings)
         self.assertIn('"Pad:TouchPad=Touchpad", "Pad:TouchPadRight=Back"\n', settings)
         self.assertIn("\nscreen_resolution=1920x1080\n", settings)
@@ -1912,12 +1876,14 @@ class KytyTests(CliTestCase):
         self.launch_kyty()
         self.assertEqual((home / "Kyty.ini").read_text().count(str(games)), 1)
 
-    def test_an_existing_kytyps5_folder_turns_dark_once_and_keeps_a_theme_chosen_later(self):
+    def test_an_existing_kytyps5_folder_keeps_its_theme_until_an_install_puts_the_tv_settings_back(self):
         self.install("kytyps5")
         home = self.paths.profile("kytyps5", BETA)
         home.mkdir(parents=True)
         (home / "Kyty.ini").write_text("[MainDialog]\ntheme=0\n[Launcher]\ngrid_view=false\n")
         self.launch_kyty()
+        self.assertIn("theme=0\n", (home / "Kyty.ini").read_text())
+        self.install("kytyps5")
         settings = (home / "Kyty.ini").read_text()
         self.assertIn("theme=1\n", settings)
         self.assertIn("grid_view=true\n", settings)

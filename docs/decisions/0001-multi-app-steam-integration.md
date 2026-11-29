@@ -1129,6 +1129,14 @@ The owner answered the open questions. Where these answers differ from the text 
       - **LocalSend's news:** LocalSend 1.19.0, released on 23 November and not yet on Flathub, opens its "What's new" when the version a file records as seen is older than its own, so the 1.18.2 that new files recorded would have opened it [315]. A new file now records the installed version, read from Flatpak, and 1.18.2 only where that cannot be read.
     - **Left as it is:** Lichii's new "What's new", which `build-410` would show only for notes newer than its own, 386 [314]; Prism Launcher's 12.0.0 prerelease, not on Flathub; `ubuntu-latest`, now also 26.04, which CI does not name [316]; and CI's ShellCheck list, which now matches `lint.sh`.
     - **Not verified:** Discord's own settings file at 1.0.171, as `dl.discordapp.net` was refused; Bitwarden's extension in Helium 0.22.5.1, whose Web Store downloads changed path [312]; and, on a Steam Machine or a Steam Deck, everything above. The tests cover the removals, the release marked Latest, KytyPS5's settings and LocalSend's version.
+    - **Rebuilt from the newest:** the three test images were rebuilt without a cache on 29 November: Ubuntu 26.04.1 with Python 3.14.4, ShellCheck 0.11.0 and pyflakes 3.4.0; SteamOS 3.9 with Python 3.14.6, polkit 127, Flatpak 1.18.4 and Chromium 150; and SteamOS 3.10 with Python 3.14.8, polkit 128, Flatpak 1.18.4 and Chromium 156.
+    - **Checks**, all passing:
+      - lint, the unit tests and the sandbox, on Ubuntu 26.04.1;
+      - the unit tests and the sandbox, on SteamOS 3.9 and on SteamOS 3.10;
+      - the keyring, on SteamOS 3.9 and on SteamOS 3.10;
+      - every Flatpak still on Flathub, the KDE runtime 6.11 included;
+      - every app's artwork, drawn with Chromium from the sites and the projects' own icons;
+      - a real install of LocalSend from Flathub, its start in its sandbox and its removal, on SteamOS 3.9 and on SteamOS 3.10.
 
 Still open: Maximum Game Resolution (the rest of migration phase 4).
 

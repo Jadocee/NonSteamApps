@@ -185,9 +185,6 @@ def _add_polkit_actions(paths: Paths, record: Record, chosen: Sequence[App]) -> 
     for app, action in _unlocking(paths, chosen):
         if action.present():
             continue
-        if action.reads_local() is False:
-            ui.info(f"This system's polkit reads no actions from {action.folder}, so {app.client} unlocks with its master password or PIN")
-            continue
         blocked = who.blocker()
         if blocked:
             ui.info(f"{app.client} unlocks with its master password or PIN, as its polkit action needs sudo: {blocked}, then run the "
@@ -597,43 +594,9 @@ def _install_app(paths: Paths, flatpak: Flatpak, record: Record, app: App, found
     _link(paths, app)
 
 
-def _share_profiles(paths: Paths, app: App) -> List[str]:
-    """Move the Helium profiles that ``app`` and the apps sharing its profiles kept on their own into the shared folder.
-
-    For each Steam account with no profile there yet, the one used last moves in, so that its sign-in carries over,
-    unless a Helium has it open, in which case a later start moves it; any other stays where it is. Returns the
-    accounts moved.
-    """
-    shared = paths.profiles / app.profiles_name
-    owners = [paths.profiles / member.id for member in (app, *apps.sharing_profiles(app)) if paths.profiles / member.id != shared]
-    found: Dict[str, List[Path]] = {}
-    for own in owners:
-        for profile in sorted(own.iterdir()) if own.is_dir() else []:
-            if profile.is_dir():
-                found.setdefault(profile.name, []).append(profile)
-    moved = []
-    for account, profiles in sorted(found.items()):
-        latest = max(profiles, key=browser.last_used)
-        if (shared / account).exists() or browser.in_use(latest):
-            continue
-        shared.mkdir(parents=True, exist_ok=True)
-        os.replace(latest, shared / account)
-        moved.append(account)
-    for own in owners:
-        try:
-            own.rmdir()
-        except OSError:
-            pass
-    return moved
-
-
 def _reset(paths: Paths, app: App, separate: bool) -> int:
     """Put NonSteamApps' TV settings back in the app's existing data, keeping sign-ins; return the data folders changed."""
     if app.browser:
-        moved = _share_profiles(paths, app)
-        if moved:
-            ui.ok(f"{_names([app, *apps.sharing_profiles(app)])} now share one Helium profile for each Steam account, so one sign-in serves "
-                  f"them; moved the one used last ({len(moved)} Steam account{'s' if len(moved) > 1 else ''})")
         handheld = device.current().steam_deck
         return sum(browser.reset(folder, app.browser.kiosk, handheld) for folder in sorted((paths.profiles / app.profiles_name).glob("*"))
                    if folder.is_dir())
@@ -950,23 +913,25 @@ def _unpin_konsole(paths: Paths) -> None:
 
 
 def _remote_only(paths: Paths, force: bool) -> None:
-    """Keep the daemon that reads the TV's remote to what the remote means: ``cecd`` or Plasma Remote Controllers (see :mod:`remote`)."""
+    """Keep ``cecd``, which reads the TV's remote, to what the remote means, and put back what NonSteamApps up to 2.52.0
+    changed in Plasma Remote Controllers' settings, which SteamOS no longer uses (see :mod:`remote`)."""
     if remote.cecd_present() and remote.leave_out_tv_menus(paths.config.parent, paths.state / remote.CECD_RECORD, force):
         remote.reload_cecd()
         ui.ok("cecd, which reads the TV's remote, no longer presses keys for the TV's own menus, which TVs leave pressed")
-    if remote.present() and remote.remote_only(paths.config.parent / remote.FILE, paths.state / remote.RECORD, force):
-        remote.restart()
-        ui.ok("Plasma Remote Controllers, which reads the TV's remote, no longer types the controllers' presses as keys as well")
+    _restore_remote_controllers(paths)
+
+
+def _restore_remote_controllers(paths: Paths) -> None:
+    if remote.restore(paths.config.parent / remote.FILE, paths.state / remote.RECORD):
+        ui.ok("Put back Plasma Remote Controllers' own settings for controllers, which SteamOS no longer uses")
 
 
 def _restore_remote(paths: Paths) -> None:
-    """Put back what :func:`_remote_only` changed in the settings of the daemons that read the TV's remote."""
+    """Put back what :func:`_remote_only` changed in the settings of the daemon that reads the TV's remote."""
     if remote.restore_cecd(paths.config.parent, paths.state / remote.CECD_RECORD):
         remote.reload_cecd()
         ui.ok("Put back cecd's own key mappings for the TV's remote")
-    if remote.restore(paths.config.parent / remote.FILE, paths.state / remote.RECORD):
-        remote.restart()
-        ui.ok("Put back Plasma Remote Controllers' own settings for controllers")
+    _restore_remote_controllers(paths)
 
 
 def _unlink_kyty_homes(paths: Paths) -> None:
@@ -1337,8 +1302,6 @@ def _launch_helium(paths: Paths, app: App, account: Optional[int], extra: Sequen
         raise ui.Abort(f"Helium is not installed; run: {paths.launcher} install {app.id}")
     settings = config.read_settings(paths.settings)
     game_mode = steamclient.in_game_mode()
-    if _share_profiles(paths, app):
-        print(f"  {_names([app, *apps.sharing_profiles(app)])} now share one Helium profile for each Steam account, for one sign-in", flush=True)
     profile = paths.profile(app.profiles_name, account)
     services = config.enabled(settings.get(HELIUM_SERVICES), default=True)
     handheld = device.current().steam_deck

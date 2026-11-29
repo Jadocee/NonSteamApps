@@ -117,17 +117,6 @@ class FilesLayoutTests(unittest.TestCase):
             "controller_xboxone_nonsteamapps_minecraft.vdf",
         ])
 
-    def test_the_emulator_layout_replaces_the_kytyps5_layout_of_2_19_0(self):
-        old = ["controller_neptune_nonsteamapps_kytyps5.vdf", "controller_xboxone_nonsteamapps_kytyps5.vdf"]
-        for name in old:
-            (self.folder / name).write_text('"controller_mappings" {}')
-        written = layouts.install(self.root, layouts.EMULATOR)
-        self.assertEqual(written, ["controller_neptune_nonsteamapps_emulator.vdf", "controller_xboxone_nonsteamapps_emulator.vdf"])
-        self.assertFalse(any((self.folder / name).exists() for name in old))
-        (self.folder / old[0]).write_text('"controller_mappings" {}')
-        self.assertEqual(layouts.remove(self.root, layouts.EMULATOR), [*written, old[0]])
-        self.assertEqual(list(self.folder.glob("*_nonsteamapps_*")), [])
-
     def test_without_valves_base_layout_nothing_is_written(self):
         (self.folder / layouts.FILES.base).unlink()
         self.assertEqual(layouts.install(self.root, layouts.FILES), [])

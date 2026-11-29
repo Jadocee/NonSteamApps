@@ -62,17 +62,6 @@ class LocalActionTests(unittest.TestCase):
         self.assertTrue(self.action.present())
         self.assertFalse(self.action.path.exists())
 
-    def test_polkit_126_and_later_read_the_local_folder(self):
-        for version, reads in (("124", False), ("125", False), ("126", True), ("127", True), ("128", True)):
-            with self.subTest(version), mock.patch.dict(os.environ, {"FAKE_PKACTION_VERSION": version}):
-                self.assertEqual(self.action.version(), int(version))
-                self.assertEqual(self.action.reads_local(), reads)
-        self.assertIsNone(polkit.Polkit(POLICY, pkaction="nonsteamapps-no-pkaction").reads_local())
-        with mock.patch("nonsteamapps.polkit.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "pkaction\n", "")):
-            self.assertIsNone(self.action.version())
-        with mock.patch("nonsteamapps.polkit.subprocess.run", side_effect=OSError("gone")):
-            self.assertIsNone(self.action.version())
-
     def test_the_folders_are_the_systems_own_unless_the_variable_names_another_root(self):
         with mock.patch.dict(os.environ, {polkit.VARIABLE: ""}):
             action = polkit.Polkit(POLICY)

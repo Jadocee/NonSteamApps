@@ -90,7 +90,7 @@ main() {
         die "run the installer as your normal user (for example 'deck'), not as root"
     fi
     command -v python3 >/dev/null || die "python3 is required"
-    python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || die "Python 3.8 or newer is required"
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 14))' || die "Python 3.14 or newer is required, as SteamOS 3.9 and 3.10 have"
     version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$source_dir/src/lib/nonsteamapps/__init__.py")
     printf '==> Copying NonSteamApps %s to %s\n' "$version" "$APP_HOME" >&2
     install_payload "$source_dir"

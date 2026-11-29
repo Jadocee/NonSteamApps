@@ -262,14 +262,6 @@ def link_widevine(profile: Path, shared: Path) -> None:
         link.symlink_to(shared, target_is_directory=True)
 
 
-def last_used(profile: Path) -> float:
-    """When ``profile`` was last used, as the time its ``Local State`` was written, which every start does; 0 for one never used."""
-    try:
-        return (Path(profile) / "Local State").stat().st_mtime
-    except OSError:
-        return 0.0
-
-
 def prepare(profile: Path, services: bool, kiosk: bool, widevine: Path, handheld: bool = False) -> None:
     Path(profile).mkdir(parents=True, exist_ok=True)
     write_preferences(profile, services, kiosk)

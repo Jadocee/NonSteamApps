@@ -17,7 +17,7 @@ jobs:
         run: python3 -m unittest discover -s tests -v
 
       - name: ShellCheck
-        run: shellcheck -x -P SCRIPTDIR install.sh uninstall.sh src/bin/nonsteamapps tests/sandbox.sh tests/fakes/sudo tests/fakes/dolphin src/share/sandbox/xdg-open src/share/kytyps5/terminal tests/containers/*.sh tests/containers/steamos/*.sh
+        run: shellcheck -x -P SCRIPTDIR install.sh uninstall.sh src/bin/nonsteamapps tests/sandbox.sh tests/fakes/sudo tests/fakes/dolphin tests/fakes/passwd tests/fakes/faillock src/share/sandbox/xdg-open src/share/kytyps5/terminal src/share/bitwarden/desktop-proxy tests/containers/*.sh tests/containers/steamos/*.sh
 
       - name: Artwork tool
         run: python3 -m py_compile tools/render-artwork.py

@@ -420,8 +420,6 @@ VACUUMTUBE_TV = JsonSettings(
     (("fullscreen", True), ("no_window_decorations", True), ("disabled_tabs", ("shorts", "podcasts"))),
 )
 VACUUMTUBE_SETTINGS = JsonSettings("config.json", (*VACUUMTUBE_DEFAULTS.items(), *VACUUMTUBE_TV.values))
-VACUUMTUBE_SEGMENTS = JsonSettings("config.json", tuple((f"sponsorblock_skip_{category}", True) for category in VACUUMTUBE_SKIPPED if category != "sponsor"))
-VACUUMTUBE_STYLES = JsonSettings("config.json", (("userstyles", True),))
 ELEMENT_CONSOLE = JsonSettings("electron-config.json", (("warnBeforeExit", False), ("autoHideMenuBar", True)))
 ELEMENT_SETTINGS = JsonSettings("electron-config.json", (("minimizeToTray", False), *ELEMENT_CONSOLE.values))
 LOCALSEND_SETTINGS = JsonSettings(
@@ -511,10 +509,8 @@ class FolderProfile:
     ``defaults`` are files written into a data folder that does not have them yet, and ``settings`` are
     NonSteamApps' TV set-up, written into a folder without their files and put back by :meth:`reset`, which
     every install runs. Both reach the app's own ``shared`` folder too, used when accounts share data.
-    ``changes`` are settings changed once in every data folder, new or existing, each under its own name.
-    The names done are kept in the folder's ``nonsteamapps.json``, so a setting the user changes afterwards
-    stays as they set it until the next install. ``links`` are folders each account's folder links to in the
-    ``shared`` one, so that large downloads are kept once.
+    ``links`` are folders each account's folder links to in the ``shared`` one, so that large downloads are kept
+    once.
     """
 
     folder: str
@@ -522,7 +518,6 @@ class FolderProfile:
     shared: str = ""
     defaults: Tuple[Tuple[str, str], ...] = ()
     settings: Tuple[Settings, ...] = ()
-    changes: Tuple[Tuple[str, Settings], ...] = ()
     links: Tuple[str, ...] = ()
 
     def path(self, app_home: Path, account: int) -> Path:
@@ -553,10 +548,6 @@ class FolderProfile:
         for settings in self.settings:
             if not settings.target(folder).exists():
                 settings.apply(folder)
-        self._change(folder)
-
-    def _change(self, folder: Path) -> None:
-        apply_changes(folder, self.changes)
 
     def _link(self, folder: Path, shared: Path) -> None:
         for name in self.links:
@@ -573,7 +564,7 @@ class FolderProfile:
         return True
 
     def prepare_shared(self, app_home: Path) -> None:
-        if self.shared and (self.defaults or self.settings or self.changes):
+        if self.shared and (self.defaults or self.settings):
             self._seed(Path(app_home) / self.shared)
 
     def reset(self, app_home: Path, shared: bool = False) -> List[Path]:
@@ -586,7 +577,6 @@ class FolderProfile:
         for folder in folders:
             if any([settings.apply(folder) for settings in self.settings]):
                 changed.append(folder)
-            self._change(folder)
         return changed
 
     def existing(self, app_home: Path) -> List[Path]:
@@ -879,8 +869,9 @@ class Release:
     """An app NonSteamApps downloads itself from its project's GitHub releases, as it does for KytyPS5 (see :mod:`kyty`).
 
     Each Steam account runs it from a folder of its own, where it keeps its data. ``settings`` are written there
-    when their files are missing and put back by every install; ``changes`` are made once in folders that
-    already exist, as :attr:`FolderProfile.changes` are.
+    when their files are missing and put back by every install. ``changes`` are settings made once in every folder,
+    new or existing, each under its own name, kept in the folder's ``nonsteamapps.json`` once made (see
+    :func:`apply_changes`), so that a value the user changes afterwards stays as they set it, even at an install.
     """
 
     settings: Tuple[IniSettings, ...] = ()
@@ -1241,7 +1232,6 @@ APPS: Tuple[App, ...] = (
             "--portable={folder}",
             shared="config/VacuumTube",
             settings=(VACUUMTUBE_SETTINGS,),
-            changes=(("2.11.0", VACUUMTUBE_TV), ("2.21.0", VACUUMTUBE_SEGMENTS), ("2.22.0", VACUUMTUBE_STYLES)),
         ),
         controller=YOUTUBE.title,
         userstyles=("nonsteamapps-steamos.css",),
@@ -1266,7 +1256,6 @@ APPS: Tuple[App, ...] = (
             "config/Element-steam-{account}",
             "--profile=steam-{account}",
             settings=(ELEMENT_SETTINGS,),
-            changes=(("2.34.0", ELEMENT_CONSOLE),),
         ),
         logo_position="BottomLeft:44:56",
         tv_scale=CHROMIUM_SCALE,
@@ -1475,7 +1464,7 @@ APPS: Tuple[App, ...] = (
         name="KytyPS5",
         client="KytyPS5",
         summary="PlayStation 5 games you own, run natively through the KytyPS5 translation layer, which is early work: many games do not run yet",
-        release=Release(settings=(KYTY_SETTINGS,), changes=(("2.23.0", KYTY_TV), ("2.25.0", KYTY_GAMES))),
+        release=Release(settings=(KYTY_SETTINGS,), changes=(("2.25.0", KYTY_GAMES),)),
         controller=EMULATOR.title,
         logo_position="BottomLeft:44:56",
         tv_scale=TvScale(variable="QT_SCALE_FACTOR"),

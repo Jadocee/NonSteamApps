@@ -1,6 +1,6 @@
-"""The TV's remote: keep the daemons that read it over HDMI-CEC from typing more than the remote means.
+"""The TV's remote: keep the daemon that reads it over HDMI-CEC from typing more than the remote means.
 
-Current SteamOS reads the remote with Valve's ``cecd``, which presses a key of its virtual keyboard on each
+SteamOS reads the remote with Valve's ``cecd``, which presses a key of its virtual keyboard on each
 ``<User Control Pressed>`` from the TV and lets it go on ``<User Control Released>``. It waits for that release
 however long it takes, where the kernel's own CEC input lets a key go 550 milliseconds after its last press.
 TVs send the commands of their own menus, such as Home's "device root menu", and then show that menu without
@@ -9,12 +9,10 @@ sending the release, so the key stays down and repeats for whatever reads the ke
 SteamOS Manager keeps its settings for ``cecd`` too, and asks the running ``cecd`` to read them again. A record of
 what was written lets a file the user has since changed or removed stay as they left it, until the next install.
 
-SteamOS before SteamOS Manager 26.2 started KDE's Plasma Remote Controllers instead. Out of the box it also opens
-every joystick, Steam Input's virtual gamepads among them, and types their buttons and left stick as Enter, Ctrl,
-Shift and the arrow keys: its SDL backend (``EnableJoystick``) does since 2025, its evdev backend (``EnableEvdev``)
-did before. Steam Input already gives every app its controller, so NonSteamApps turns both backends off in
-``plasma-remotecontrollersrc``, which leaves the remote's own backend (``EnableCEC``) on, and restarts the service if
-it runs. What the file held before is kept in NonSteamApps' state, for an uninstall to put back.
+SteamOS before SteamOS Manager 26.2, older than any SteamOS NonSteamApps supports, started KDE's Plasma Remote
+Controllers instead, and NonSteamApps up to 2.52.0 turned off its controller backends (``EnableJoystick`` and
+``EnableEvdev`` in ``plasma-remotecontrollersrc``) wherever its service was installed, as SteamOS 3.9 still installs it.
+:func:`restore` puts back what it replaced, which NonSteamApps kept in its state.
 """
 from __future__ import annotations
 
@@ -25,13 +23,11 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-from .apps import IniSettings, ini_entries
 from .fsutil import atomic_write_bytes, atomic_write_json
 
 FILE = "plasma-remotecontrollersrc"
 GROUP = "General"
 BACKENDS = ("EnableJoystick", "EnableEvdev")
-UNIT = "plasma-remotecontrollers.service"
 UNIT_DIRS = (Path("/usr/lib/systemd/user"), Path("/etc/systemd/user"), Path("/usr/local/lib/systemd/user"))
 RECORD = "remote-controllers.json"
 CECD_UNIT = "cecd.service"
@@ -57,13 +53,8 @@ CECD_LEFT_OUT = (
 )
 
 
-def present(unit_dirs: Optional[Sequence[Path]] = None) -> bool:
-    """Whether Plasma Remote Controllers is installed as a user service, as on SteamOS."""
-    return any((Path(folder) / UNIT).is_file() for folder in (UNIT_DIRS if unit_dirs is None else unit_dirs))
-
-
 def cecd_present(unit_dirs: Optional[Sequence[Path]] = None) -> bool:
-    """Whether Valve's ``cecd`` is installed as a user service, as on SteamOS with SteamOS Manager 26.2 or newer."""
+    """Whether Valve's ``cecd`` is installed as a user service, as on SteamOS."""
     return any((Path(folder) / CECD_UNIT).is_file() for folder in (UNIT_DIRS if unit_dirs is None else unit_dirs))
 
 
@@ -134,27 +125,9 @@ def reload_cecd() -> bool:
     return _systemctl("try-reload-or-restart", CECD_UNIT)
 
 
-def remote_only(settings: Path, record: Path, force: bool) -> List[str]:
-    """Turn the controller backends off in ``settings``; return those turned off.
-
-    Without ``force``, as at an update, a backend the file names already stays as it is, so that a choice made
-    since stays; an install, with ``force``, turns it off again. ``record`` keeps the value each replaced, the
-    last one the user chose, or none where the file did not name it.
-    """
-    current = dict(ini_entries(settings, GROUP, "Enable"))
-    wanted = [key for key in BACKENDS if current.get(key, "").strip().lower() != "false" and (force or key not in current)]
-    if not wanted:
-        return []
-    kept = _load(record)
-    kept.update((key, current.get(key)) for key in wanted)
-    if not IniSettings(Path(settings).name, tuple((GROUP, key, "false") for key in wanted)).apply(Path(settings).parent):
-        return []
-    atomic_write_json(record, kept)
-    return wanted
-
-
 def restore(settings: Path, record: Path) -> bool:
-    """Put back the values :func:`remote_only` replaced, where they are still NonSteamApps'; return whether the file changed."""
+    """Put back the values NonSteamApps up to 2.52.0 replaced in Plasma Remote Controllers' ``settings``, as ``record`` keeps
+    them, where they are still NonSteamApps'; return whether the file changed."""
     kept = _load(record)
     if not kept:
         return False
@@ -172,11 +145,6 @@ def restore(settings: Path, record: Path) -> bool:
             atomic_write_bytes(Path(settings), ("\n".join(lines) + "\n").encode("utf-8"))
     Path(record).unlink(missing_ok=True)
     return changed
-
-
-def restart() -> bool:
-    """Restart the service where it runs, so that it reads its settings again; return whether ``systemctl`` succeeded."""
-    return _systemctl("try-restart", UNIT)
 
 
 def _systemctl(action: str, unit: str) -> bool:

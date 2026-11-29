@@ -508,10 +508,15 @@ class LaunchTests(CliTestCase):
         self.assertEqual(argv, [self.fake.command, "run", "org.localsend.localsend_app"])
         settings = self.home / ".var/app/org.localsend.localsend_app/data/org.localsend.localsend_app/shared_preferences.json"
         self.assertEqual(json.loads(settings.read_text())["flutter.ls_color"], "oled")
+        self.assertEqual(json.loads(settings.read_text())["flutter.ls_whats_new"], "1.18.2")
         settings.write_text(json.dumps({"flutter.ls_theme": "light", "flutter.ls_color": "localsend"}))
         self.launch("localsend", "--steam-account", str(ALPHA))
         self.assertEqual(json.loads(settings.read_text()), {"flutter.ls_theme": "light", "flutter.ls_color": "localsend"})
         redirect.assert_called_once_with(self.paths.log("localsend"))
+        self.install("localsend")
+        settings.unlink()
+        self.launch("localsend", "--steam-account", str(ALPHA))
+        self.assertEqual(json.loads(settings.read_text())["flutter.ls_whats_new"], self.flatpak.installed()["org.localsend.localsend_app"].version)
 
     def test_bitwarden_starts_with_each_accounts_folder_and_its_tokens_on_disk(self):
         argv, _ = self.launch("bitwarden", "--steam-account", str(ALPHA))

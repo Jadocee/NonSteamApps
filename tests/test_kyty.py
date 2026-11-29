@@ -93,6 +93,25 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(self.downloads), 1)
         self.assertIsNone(self.runtime.update())
 
+    def test_the_release_marked_latest_wins_over_newer_ones_in_the_list(self):
+        newer = "KytyPS5-2026-11-26-b3d8c04"
+        self.archives[newer] = _fakes.make_kyty_archive(self.dir / newer, newer)
+        self.releases = [_fakes.kyty_release(self.archives[newer], newer, "2026-11-26T19:06:00Z"), _fakes.kyty_release(self.archives[TAG])]
+        latest = {"value": self.releases[1]}
+
+        def answer(url, accept=""):
+            return json.dumps(latest["value"] if url.endswith("/releases/latest") else self.releases)
+
+        with mock.patch("nonsteamapps.builds.net.fetch_text", side_effect=answer):
+            self.assertEqual(self.runtime.latest().tag, TAG)
+            latest["value"] = {"tag_name": "KytyPS5-2026-11-01-9999999", "assets": []}
+            self.assertEqual(self.runtime.latest().tag, newer)
+            latest["value"] = {"message": "Not Found"}
+            self.assertEqual(self.runtime.latest().tag, newer)
+        with mock.patch("nonsteamapps.builds.net.fetch_text", side_effect=lambda url, accept="": (_ for _ in ()).throw(OSError("offline"))
+                        if url.endswith("/releases/latest") else json.dumps(self.releases)):
+            self.assertEqual(self.runtime.latest().tag, newer)
+
     def test_a_download_that_does_not_match_githubs_checksum_is_not_installed(self):
         self.releases = [_fakes.kyty_release(self.archives[TAG], digest="sha256:" + "f" * 64)]
         with self.assertRaisesRegex(kyty.KytyError, "does not match"):

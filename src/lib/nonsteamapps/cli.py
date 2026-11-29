@@ -594,7 +594,13 @@ def _install_app(paths: Paths, flatpak: Flatpak, record: Record, app: App, found
     _link(paths, app)
 
 
-def _reset(paths: Paths, app: App, separate: bool) -> int:
+def _installed_version(flatpak: Flatpak, app: App) -> str:
+    """The version of the app's Flatpak that is installed, or ``""`` where it cannot be told."""
+    found = flatpak.installed().get(app.flatpak) if app.flatpak else None
+    return found.version if found else ""
+
+
+def _reset(paths: Paths, app: App, separate: bool, version: str = "") -> int:
     """Put NonSteamApps' TV settings back in the app's existing data, keeping sign-ins; return the data folders changed."""
     if app.browser:
         handheld = device.current().steam_deck
@@ -607,7 +613,7 @@ def _reset(paths: Paths, app: App, separate: bool) -> int:
         return sum(any([wanted.apply(home) for wanted in app.release.settings]) for home in homes)
     home = _app_home(paths, app)
     count = len(app.profile.reset(home, shared=not separate)) if app.profile else 0
-    if app.settings and home.is_dir() and any([wanted.apply(home) for wanted in app.settings]):
+    if app.settings and home.is_dir() and any([apps.seen_as(wanted, version).apply(home) for wanted in app.settings]):
         count += 1
     return count
 
@@ -726,7 +732,7 @@ def cmd_install(args, paths: Paths, flatpak: Flatpak) -> int:
             ui.step(app.name)
             _install_app(paths, flatpak, record, app, installed.get(app.flatpak))
             record.save()
-            reset = _reset(paths, app, separate)
+            reset = _reset(paths, app, separate, _installed_version(flatpak, app) if any(map(apps.wants_version, app.settings)) else "")
             if reset:
                 ui.ok(f"Put back {app.name}'s TV settings ({reset} data folder{'s' if reset > 1 else ''}); sign-ins are kept")
             if app.desktop:
@@ -1025,7 +1031,7 @@ def cmd_launch(argv: Sequence[str], paths: Paths, flatpak: Flatpak) -> int:
         app.profile.prepare_shared(app.home(paths.home))
     for wanted in app.settings:
         if not wanted.target(app.home(paths.home)).exists():
-            wanted.apply(app.home(paths.home))
+            apps.seen_as(wanted, _installed_version(flatpak, app) if apps.wants_version(wanted) else "").apply(app.home(paths.home))
     _share_keys(paths, app)
     _share_firmware(paths, app)
     _graphics(paths, app, account)

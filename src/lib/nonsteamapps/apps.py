@@ -43,7 +43,17 @@ CHANGES_FILE = "nonsteamapps.json"
 USERSTYLES = "userstyles"
 
 
+@dataclass(frozen=True)
+class SeenVersion:
+    """A new value that names the app's installed version, as LocalSend records the version whose news it has shown, so
+    that its first start shows none; ``fallback`` where the installed version cannot be told (see :func:`seen_as`)."""
+
+    fallback: str
+
+
 def _json(value: object) -> object:
+    if isinstance(value, SeenVersion):
+        return value.fallback
     return list(value) if isinstance(value, tuple) else value
 
 
@@ -87,6 +97,18 @@ class JsonSettings:
         data.update(wanted)
         atomic_write_json(path, data)
         return True
+
+
+def wants_version(settings: "Settings") -> bool:
+    """Whether a new file of ``settings`` names the app's installed version (see :class:`SeenVersion`)."""
+    return isinstance(settings, JsonSettings) and any(isinstance(value, SeenVersion) for _, value in settings.new)
+
+
+def seen_as(settings: "Settings", version: str) -> "Settings":
+    """``settings`` with each :class:`SeenVersion` among its new values set to ``version``, the app's installed version, where it is known."""
+    if not version or not wants_version(settings):
+        return settings
+    return replace(settings, new=tuple((key, version if isinstance(value, SeenVersion) else value) for key, value in settings.new))
 
 
 def set_ini(lines: List[str], group: str, key: str, value: str) -> bool:
@@ -376,7 +398,7 @@ KYTY_PAD = tuple(f"Pad:{control}={source}" for control, source in (
     ("Left", "DpadLeft"), ("Right", "DpadRight"), ("TouchPad", "Touchpad"), ("TouchPadRight", "Back"),
 ))
 KYTY_GLOBAL_DEFAULTS = (
-    ("present_mode", "Mailbox"), ("trophy_duration_seconds", "6"), ("shader_optimization_type", "Performance"),
+    ("present_mode", "Mailbox"), ("trophy_duration_seconds", "6"),
     ("shader_log_folder", "_Shaders"), ("command_buffer_dump_folder", "_Buffers"), ("printf_output_file", "_kyty.txt"),
 )
 
@@ -425,7 +447,7 @@ ELEMENT_SETTINGS = JsonSettings("electron-config.json", (("minimizeToTray", Fals
 LOCALSEND_SETTINGS = JsonSettings(
     "data/org.localsend.localsend_app/shared_preferences.json",
     (("flutter.ls_theme", "dark"), ("flutter.ls_color", "oled")),
-    new=(("flutter.ls_whats_new", "1.18.2"),),
+    new=(("flutter.ls_whats_new", SeenVersion("1.18.2")),),
     legacy="data/localsend_app/shared_preferences.json",
 )
 DISCORD_SETTINGS = JsonSettings("discord/settings.json", (("MINIMIZE_TO_TRAY", False),))

@@ -713,6 +713,12 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue(settings.apply(home))
         self.assertEqual(json.loads(current.read_text()), {"flutter.ls_whats_new": "1.18.2", "flutter.ls_theme": "dark", "flutter.ls_color": "oled"})
         current.unlink()
+        self.assertTrue(apps.wants_version(settings))
+        self.assertTrue(apps.seen_as(settings, "1.19.0").apply(home))
+        self.assertEqual(json.loads(current.read_text())["flutter.ls_whats_new"], "1.19.0")
+        self.assertIs(apps.seen_as(settings, ""), settings)
+        self.assertIs(apps.seen_as(apps.DISCORD_SETTINGS, "1.0.171"), apps.DISCORD_SETTINGS)
+        current.unlink()
         current.parent.rmdir()
         legacy = home / "data/localsend_app/shared_preferences.json"
         legacy.parent.mkdir(parents=True)
@@ -786,7 +792,7 @@ class IniSettingsTests(unittest.TestCase):
     def test_kytyps5_gets_steams_gamepad_and_1080p_only_where_the_user_kept_its_defaults(self):
         path = self.folder / "Kyty.ini"
         mapping = ", ".join(f'"{entry}"' for entry in apps.KYTY_PAD)
-        defaults = ("trophy_duration_seconds=6\nshader_optimization_type=Performance\nshader_log_folder=_Shaders\n"
+        defaults = ("trophy_duration_seconds=6\nshader_log_folder=_Shaders\n"
                     "command_buffer_dump_folder=_Buffers\nprintf_output_file=_kyty.txt\n")
         self.assertEqual(len(apps.KYTY_PAD), 17)
         self.assertNotIn("Pad:GyroToggle=Back", apps.KYTY_PAD)

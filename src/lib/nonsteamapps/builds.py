@@ -177,7 +177,24 @@ class Builds:
             raise self.error(f"GitHub's answer about {self.label}'s releases was not a list")
         return data
 
+    def marked_latest(self) -> Optional[dict]:
+        """The release the project marks Latest on GitHub, or ``None`` where it marks none or GitHub cannot be asked."""
+        try:
+            data = json.loads(net.fetch_text(f"https://api.github.com/repos/{self.repo}/releases/latest", "application/vnd.github+json"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) and data.get("tag_name") else None
+
     def latest(self) -> Build:
+        """The build of the release the project marks Latest, where it has one for this machine, or else the newest in its
+        list of releases. GitHub lists releases by when each was begun, so a project's Latest, finished later, can come
+        below releases it did not mean to be installed, as KytyPS5's did."""
+        marked = self.marked_latest()
+        if marked is not None:
+            try:
+                return self.newest([marked])
+            except self.error:
+                pass
         return self.newest(self.releases())
 
     def build(self, tag: str) -> Build:

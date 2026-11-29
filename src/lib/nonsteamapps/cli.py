@@ -16,7 +16,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import (
     __version__, appmenu, apps, artwork, browser, cecwatch, collection, compat, config, controllers, desktop, device, devtools, display,
-    kyty, layouts, lichii, links, nx2, polkit, presence, remote, selfupdate, signin, sleepwatch, steam, steamclient, timer, ui, x11,
+    kyty, layouts, lichii, links, nx2, onpath, polkit, presence, remote, selfupdate, signin, sleepwatch, steam, steamclient, timer, ui, x11,
 )
 from . import account as accounts
 from .apps import App
@@ -745,6 +745,7 @@ def cmd_install(args, paths: Paths, flatpak: Flatpak) -> int:
             ui.ok(line)
         _remote_only(paths, force=True)
         _pin_konsole(paths)
+        _add_command(paths)
 
         if args.auto_update:
             timer.install(paths)
@@ -799,24 +800,65 @@ def _left_out(chosen: List[App], gone: Sequence[App]) -> List[App]:
     return [app for app in chosen if app not in gone]
 
 
+def _ask_remove(record: Record) -> List[App]:
+    """Ask which installed apps to remove: each app alone, and the apps of a group first together, then one by one;
+    return those chosen, in the order of :data:`apps.APPS`. Enter keeps an app."""
+    managed = _managed(record)
+    ui.info("Choose the apps to remove; Enter keeps an app")
+    chosen: List[App] = []
+    for group, members in apps.asked_together(managed):
+        if group is None or len(members) == 1:
+            if ui.confirm(f"Remove {members[0].name}?", default=False):
+                chosen.append(members[0])
+        elif ui.confirm(f"Remove any of {group.name}: {_names(members)}?", default=False):
+            chosen.extend(member for member in members if ui.confirm(f"Remove {member.name}?", default=True))
+    return [app for app in managed if app in chosen]
+
+
+def _purge_wanted(purge: bool, chosen: Sequence[App]) -> bool:
+    """Whether to delete the sign-ins and data of ``chosen`` too: as ``--purge`` says, or, where someone is asked, as they answer."""
+    if purge or not ui.interactive():
+        return purge
+    return ui.confirm(f"Also delete {'its' if len(chosen) == 1 else 'their'} sign-ins and data for every Steam account?", default=False)
+
+
 def cmd_remove(args, paths: Paths, flatpak: Flatpak) -> int:
     _refuse_root()
-    chosen = _choose(args.apps)
     record = Record.load(paths.record)
-    question = f"Remove {_listing(chosen)} from Steam"
-    question += f" and delete {'its' if len(chosen) == 1 else 'their'} data for every Steam account?" if args.purge else "? Sign-ins are kept."
-    if not ui.confirm(question, default=not args.purge):
-        raise ui.Abort("cancelled")
-    steam_remove(paths, chosen, "all", args.restart_steam)
+    if args.apps:
+        chosen = _choose(args.apps)
+        question = f"Remove {_listing(chosen)} from Steam"
+        question += f" and delete {'its' if len(chosen) == 1 else 'their'} data for every Steam account?" if args.purge else "? Sign-ins are kept."
+        if not ui.confirm(question, default=not args.purge):
+            raise ui.Abort("cancelled")
+        purge = args.purge
+    else:
+        if not ui.interactive():
+            raise ui.Abort(f"name the apps to remove, for example: {config.NAME} remove youtube")
+        if not _managed(record):
+            ui.info("NonSteamApps has installed no apps, so there is nothing to remove")
+            return 0
+        chosen = _ask_remove(record)
+        if not chosen:
+            ui.info("Nothing was removed")
+            return 0
+        purge = _purge_wanted(args.purge, chosen)
+    return _remove_apps(paths, flatpak, record, chosen, purge, args.keep_app, args.restart_steam)
+
+
+def _remove_apps(paths: Paths, flatpak: Flatpak, record: Record, chosen: Sequence[App], purge: bool, keep_app: bool,
+                 restart: bool) -> int:
+    """Remove ``chosen`` from Steam and, unless ``keep_app``, uninstall those NonSteamApps installed, with what nothing else uses."""
+    steam_remove(paths, chosen, "all", restart)
     remaining = [app for app in _managed(record) if app not in chosen]
     for app in chosen:
         for link in (paths.app_link(app.id), paths.shared_app_link(app.id)):
             link.unlink(missing_ok=True)
         _remove_from_desktop(paths, app)
         _studio(paths).forget(app.id)
-        if args.purge:
+        if purge:
             _purge(paths, app, remaining)
-    if not args.keep_app:
+    if not keep_app:
         _close_ports(record, chosen)
         _remove_polkit_actions(paths, record, chosen)
         _uninstall_flatpaks(flatpak, record, chosen)
@@ -825,19 +867,19 @@ def cmd_remove(args, paths: Paths, flatpak: Flatpak) -> int:
     record.save()
     for line in _link_hosts(paths, record):
         ui.ok(line)
-    if not args.keep_app and not any(app.browser for app in _managed(record)) and paths.helium.exists():
+    if not keep_app and not any(app.browser for app in _managed(record)) and paths.helium.exists():
         _runtime(paths).remove()
         ui.ok("Removed Helium, which no other app uses")
-    if not args.keep_app and not any(app.release for app in _managed(record)) and paths.kyty.exists():
+    if not keep_app and not any(app.release for app in _managed(record)) and paths.kyty.exists():
         _unlink_kyty_homes(paths)
         _kyty(paths).remove()
         kept = (paths.profiles / "kytyps5").is_dir()
         ui.ok("Removed KytyPS5's builds" + (f"; each Steam account's saves and settings stay in {paths.profiles / 'kytyps5'}" if kept else ""))
-    if not args.keep_app and not any(app.appimage for app in _managed(record)) and paths.lichii.exists():
+    if not keep_app and not any(app.appimage for app in _managed(record)) and paths.lichii.exists():
         _lichii(paths).remove()
         kept = (paths.profiles / "lichii").is_dir()
         ui.ok("Removed Lichii's builds" + (f"; each Steam account's saves and settings stay in {paths.profiles / 'lichii'}" if kept else ""))
-    if not args.keep_app and not any(app.from_source for app in _managed(record)) and paths.nx2.exists():
+    if not keep_app and not any(app.from_source for app in _managed(record)) and paths.nx2.exists():
         _nx2(paths, flatpak).remove()
         ui.ok("Removed Eden-NX2's source, builds and build caches")
     ui.ok(f"Removed {_listing(chosen)}")
@@ -899,6 +941,20 @@ def _remove_from_desktop(paths: Paths, app: App) -> None:
     if desktop.unpin(desktop.launcher(entry), paths.plasma_layout):
         ui.ok(f"Took {app.name} off Desktop Mode's taskbar")
     entry.unlink(missing_ok=True)
+
+
+def _add_command(paths: Paths) -> None:
+    """Put ``nonsteamapps`` on the user's ``PATH``, once (see :mod:`onpath`)."""
+    found = onpath.add_once(paths.launcher, paths.home, paths.command_record)
+    if "link" in found or "bashrc" in found:
+        ui.ok(f"Added the {config.NAME} command; in a new Konsole window, run it by its name, for example: {config.NAME} remove")
+    if "taken" in found:
+        ui.info(f"{onpath.link_path(paths.home)} is not NonSteamApps', so it stays; run NonSteamApps as {paths.launcher}")
+
+
+def _remove_command(paths: Paths) -> None:
+    if onpath.remove(paths.launcher, paths.home):
+        ui.ok(f"Took the {config.NAME} command off your PATH")
 
 
 def _pin_konsole(paths: Paths) -> None:
@@ -1581,6 +1637,7 @@ def cmd_update(args, paths: Paths, flatpak: Flatpak) -> int:
         timer.refresh(paths)
         _remote_only(paths, force=False)
         _pin_konsole(paths)
+        _add_command(paths)
         for app in managed:
             _link(paths, app)
             if app.desktop:
@@ -1815,18 +1872,31 @@ def cmd_uninstall(args, paths: Paths, flatpak: Flatpak) -> int:
         raise ui.Abort(f"refusing to remove unexpected directory {paths.program}")
     record = Record.load(paths.record)
     managed = _managed(record)
-    question = "Remove NonSteamApps and its Steam shortcuts"
-    if managed and not args.keep_apps:
-        question += f", and uninstall {_listing(managed)}"
-    question += ", deleting every app's sign-ins and your settings?" if args.purge else "? Sign-ins and settings are kept."
-    if not ui.confirm(question, default=not args.purge):
-        raise ui.Abort("cancelled")
+    purge = args.purge
+    if managed and ui.interactive():
+        whole = (f"Remove all of NonSteamApps and its Steam shortcuts, keeping {_listing(managed)} installed" if args.keep_apps
+                 else f"Remove all of NonSteamApps: its Steam shortcuts and {_listing(managed)}")
+        if not ui.confirm(f"{whole}? Answer no to choose apps to remove instead", default=False):
+            chosen = _ask_remove(record)
+            if not chosen:
+                ui.info("Nothing was removed")
+                return 0
+            return _remove_apps(paths, flatpak, record, chosen, _purge_wanted(args.purge, chosen), args.keep_apps, args.restart_steam)
+        purge = purge or ui.confirm("Also delete every app's sign-ins and your settings?", default=False)
+    else:
+        question = "Remove NonSteamApps and its Steam shortcuts"
+        if managed and not args.keep_apps:
+            question += f", and uninstall {_listing(managed)}"
+        question += ", deleting every app's sign-ins and your settings?" if purge else "? Sign-ins and settings are kept."
+        if not ui.confirm(question, default=not purge):
+            raise ui.Abort("cancelled")
     ui.log("Removing NonSteamApps")
     steam_remove(paths, managed, "all", args.restart_steam)
     for app in apps.APPS:
         _remove_from_desktop(paths, app)
     _unpin_konsole(paths)
-    if args.purge:
+    _remove_command(paths)
+    if purge:
         for app in managed:
             _purge(paths, app)
     for line in _link_hosts(paths, Record(paths.record)):
@@ -1841,7 +1911,7 @@ def cmd_uninstall(args, paths: Paths, flatpak: Flatpak) -> int:
     timer.remove(paths)
     shutil.rmtree(paths.state, ignore_errors=True)
     _unlink_kyty_homes(paths)
-    if args.purge:
+    if purge:
         shutil.rmtree(paths.config, ignore_errors=True)
         shutil.rmtree(paths.program)
         ui.ok("Removed NonSteamApps")
@@ -1898,7 +1968,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.set_defaults(func=cmd_install)
 
     sub = commands.add_parser("remove", help="remove apps from Steam and uninstall the ones NonSteamApps installed")
-    sub.add_argument("apps", nargs="+", metavar="APP")
+    sub.add_argument("apps", nargs="*", metavar="APP", help="the apps to remove; without any, asks about each installed app")
     sub.add_argument("--purge", action="store_true", help="also delete the apps' data for every Steam account")
     sub.add_argument("--keep-app", action="store_true", help="only remove the Steam shortcut; keep the app installed")
     restart(sub)

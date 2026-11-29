@@ -117,9 +117,31 @@ Run the installer again to install or set up afresh the apps you choose, or `non
 | Collection | The apps join it | Left as it is |
 | Helium in Desktop Mode | Its menu entry is written again and pinned to the taskbar | Its menu entry, if still there, is written again; the taskbar is left as it is |
 | Konsole in Desktop Mode | Pinned to the taskbar the first time; after that, left as you set it | The same |
+| The `nonsteamapps` command | Linked in `~/.local/bin`, which `~/.bashrc` puts on `PATH`, the first time; after that, left as you set it | The same |
 | Sign-ins, app data and `nonsteamapps.conf` | Kept | Kept |
 
 Without app names, the installer asks first. Steam is closed only while its library changes; `update` leaves it running when no shortcut needs to change.
+
+The installer puts the `nonsteamapps` command on your `PATH`: it links `~/.local/bin/nonsteamapps` to it and, as SteamOS leaves that folder off `PATH`, adds a short block, marked as NonSteamApps', to `~/.bashrc` that puts it there. In a Konsole window opened afterwards, `nonsteamapps` runs by its name; until then, run it as `~/.local/share/nonsteamapps/bin/nonsteamapps`. A link or block you take away stays away, and one that is not NonSteamApps' is left alone.
+
+## Uninstall
+
+In Konsole, run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Jadocee/NonSteamApps/main/uninstall.sh | bash
+```
+
+or `nonsteamapps uninstall`, or `./uninstall.sh` from a clone. It asks first whether to remove all of NonSteamApps: its Steam shortcuts and collection, the apps it installed, Helium, its other downloads, its update timer and its command. Answer no to choose the apps to remove instead: it asks about each app you have, and about the apps of a kind together first, then one by one; Enter keeps an app. Either way, it then asks whether to delete their sign-ins and data for every Steam account too; Enter keeps them, so that an app installed again finds them.
+
+To remove only some apps, `nonsteamapps remove` asks the same questions, and `nonsteamapps remove youtube vlc` removes those named. An app you had installed before NonSteamApps, for example through Discover, stays installed; only its Steam shortcut goes.
+
+| Option | Effect |
+| --- | --- |
+| `--purge` | Delete the sign-ins and data too, without asking; with `uninstall`, your settings as well |
+| `--keep-apps` (`uninstall`), `--keep-app` (`remove`) | Remove only the Steam shortcuts and keep the apps installed |
+| `--no-restart-steam` | Leave Steam closed afterwards |
+| `-y`, `--yes` | Answer yes to every question: `uninstall --yes` removes everything, keeping sign-ins unless `--purge` is given; `remove --yes` needs the apps named |
 
 ## Steam Machine or Steam Deck
 
@@ -450,13 +472,14 @@ Anything you add to a shortcut's **Launch Options** in Steam after `--steam-acco
 
 ## Commands
 
-The installer places the `nonsteamapps` command in `~/.local/share/nonsteamapps/bin/`:
+The installer places the `nonsteamapps` command in `~/.local/share/nonsteamapps/bin/`, and puts it on your `PATH` (see [Install again, or update](#install-again-or-update)):
 
 ```text
 nonsteamapps install [APP...]        ask about each app, or take those named, and install or set them up afresh
-nonsteamapps remove APP... [--purge] [--keep-app]
+nonsteamapps remove [APP...] [--purge] [--keep-app]
                                      remove apps from Steam and uninstall those NonSteamApps installed;
-                                     --purge also deletes their data for every Steam account
+                                     without APP, asks about each app you have; --purge also deletes
+                                     their data for every Steam account
 nonsteamapps list                    every app, and whether it is installed
 nonsteamapps update [--apps-only]    update NonSteamApps and your apps, keeping them as they are;
                                      --apps-only updates only the apps and Helium, as the weekly timer does,
@@ -466,11 +489,12 @@ nonsteamapps rollback [kytyps5|lichii|edennx2]
 nonsteamapps steam add|remove|status [APP...] [--user all|auto|ID]
 nonsteamapps doctor                  diagnostics, including each app's last launch log
 nonsteamapps uninstall [--purge] [--keep-apps]
+                                     remove everything, or, answering no, the apps you choose (see Uninstall)
 nonsteamapps launch APP [--steam-account ID] [--verbose] [-- ARGS]
                                      what Steam runs
 ```
 
-`./uninstall.sh [--purge]` in this repository does the same as `nonsteamapps uninstall`. Without `--purge`, sign-ins and settings are kept.
+`./uninstall.sh [--purge]` in this repository does the same as `nonsteamapps uninstall` (see [Uninstall](#uninstall)).
 
 ## How it works
 
@@ -562,7 +586,7 @@ CI (`.github/workflows/ci.yml`) runs the unit tests, ShellCheck, a compile of th
 | --- | --- |
 | `install.sh`, `uninstall.sh` | Entry points (work from a clone or through `curl … \| bash`) |
 | `src/bin/nonsteamapps` | Launcher: runs the command-line interface, or starts an app when called through its link |
-| `src/lib/nonsteamapps/` | Python standard-library package: `apps.py` (the apps), `device.py` (Steam Machine or Steam Deck, and the tag that gives its shortcuts app IDs of their own), `flatpak.py`, `progress.py` (the progress bar of the installer and `update`), `helium.py` (the signed Helium release), `browser.py` (console profiles and flags), `display.py` (TV scale), `controllers.py` (Steam layouts), `layouts.py` (NonSteamApps' own layouts), `collection.py` (the Steam collection), `compat.py` (Steam Play tools), `steam.py` and `vdf.py` (shortcuts and artwork), `steamclient.py`, `firewall.py` (LocalSend's port), `account.py` (the account sudo asks the password of), `selfupdate.py` and `net.py` (updating NonSteamApps itself), `links.py` (sign-ins in Game Mode), `signin.py` (chiaki-ng's PSN sign-in in Game Mode), `devtools.py` (Chromium's DevTools pipe), `polkit.py` (Bitwarden's polkit action), `x11.py` (full-screen windows and the clipboard in Game Mode), `desktop.py` (Desktop Mode's applications menu and taskbar, Konsole's included), `appmenu.py` (Bitwarden's hidden menu bar), `artwork.py` (artwork drawn around each app's own icon), `builds.py` (builds from GitHub releases), `kyty.py` (KytyPS5's builds and account folders), `lichii.py` (Lichii's AppImages), `cli.py` |
+| `src/lib/nonsteamapps/` | Python standard-library package: `apps.py` (the apps), `device.py` (Steam Machine or Steam Deck, and the tag that gives its shortcuts app IDs of their own), `flatpak.py`, `progress.py` (the progress bar of the installer and `update`), `helium.py` (the signed Helium release), `browser.py` (console profiles and flags), `display.py` (TV scale), `controllers.py` (Steam layouts), `layouts.py` (NonSteamApps' own layouts), `collection.py` (the Steam collection), `compat.py` (Steam Play tools), `steam.py` and `vdf.py` (shortcuts and artwork), `steamclient.py`, `firewall.py` (LocalSend's port), `account.py` (the account sudo asks the password of), `onpath.py` (the `nonsteamapps` command on `PATH`), `selfupdate.py` and `net.py` (updating NonSteamApps itself), `links.py` (sign-ins in Game Mode), `signin.py` (chiaki-ng's PSN sign-in in Game Mode), `devtools.py` (Chromium's DevTools pipe), `polkit.py` (Bitwarden's polkit action), `x11.py` (full-screen windows and the clipboard in Game Mode), `desktop.py` (Desktop Mode's applications menu and taskbar, Konsole's included), `appmenu.py` (Bitwarden's hidden menu bar), `artwork.py` (artwork drawn around each app's own icon), `builds.py` (builds from GitHub releases), `kyty.py` (KytyPS5's builds and account folders), `lichii.py` (Lichii's AppImages), `cli.py` |
 | `src/share/` | Default settings, the update timer, Helium's public signing key (fingerprint `BE67 7C19 89D3 5EAB 2C5F 26C9 3516 01AD 01D6 378E`), Helium's focus extension, ProtonDB's and SteamDB's extensions, KytyPS5's stand-in terminal, VacuumTube's SteamOS theme (`userstyles/`) and the artwork's template (`artwork/card.html`), with the Inter Display font it is set in, cut down to Basic Latin (`artwork/OFL.txt`) |
 | `assets/src/<app>/icon.svg`, `assets/artwork/<app>` | NonSteamApps' own icon for each app, and the artwork drawn around it, used where the app's own icon cannot be had |
 | `tests/fakes/` | Stand-ins for `flatpak`, `firewall-cmd`, `sudo`, `passwd`, `faillock`, `systemctl` and a headless Chromium's DevTools pipe (`devtools`), used by the tests; `tests/_fakes.py` also builds stand-in Helium, KytyPS5 and Lichii releases |

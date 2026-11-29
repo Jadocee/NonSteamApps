@@ -17,7 +17,7 @@ import _fakes
 import _paths
 from _fakes import ALPHA, BETA
 from nonsteamapps import (
-    __version__, apps, artwork, browser, cli, collection, compat, config, desktop, device, lichii, nx2, presence, remote, selfupdate, steam, ui, vdf,
+    __version__, apps, artwork, browser, cli, collection, compat, config, desktop, device, lichii, onpath, nx2, presence, remote, selfupdate, steam, ui, vdf,
 )
 
 PSN_LOGIN = ("https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code"
@@ -65,6 +65,8 @@ class CliTestCase(unittest.TestCase):
         patches.append(mock.patch("nonsteamapps.cli.cecwatch.watch", return_value=0))
         patches.append(mock.patch("nonsteamapps.cli.sleepwatch.watch", return_value=0))
         patches.append(mock.patch("nonsteamapps.desktop.plasma_running", return_value=False))
+        self.interactive = mock.patch("nonsteamapps.ui.interactive", return_value=False)
+        patches.append(self.interactive)
         self.branch = _fakes.NX2_COMMIT
         patches.append(mock.patch("nonsteamapps.nx2.remote_refs", side_effect=lambda repository, fetch=None: {"refs/heads/eden-nx2": self.branch}))
         patches.append(mock.patch.multiple("nonsteamapps.nx2", BUILD_SPACE=0, SDK_SPACE=0))
@@ -1147,6 +1149,108 @@ class BitwardenLinkTests(CliTestCase):
         self.assertEqual(self.run_cli("uninstall", "--yes"), 0, self.errors)
         self.assertIsNone(self.host(own))
         self.assertFalse(self.policy().exists())
+
+
+class ChooseToRemoveTests(CliTestCase):
+    """The uninstaller and ``remove`` without names, asking someone at a terminal."""
+
+    def answer(self, *yes):
+        """Answer yes to each question that starts with one of ``yes``, and no to the rest; keep the questions asked."""
+        self.asked = []
+
+        def reply(question, default=False, unattended=None):
+            self.asked.append(question)
+            return question.startswith(yes)
+        return mock.patch.multiple("nonsteamapps.ui", confirm=mock.Mock(side_effect=reply), interactive=mock.Mock(return_value=True))
+
+    def test_the_uninstaller_can_remove_chosen_apps_and_keep_nonsteamapps(self):
+        self.install("youtube", "netflix", "hbomax", "element")
+        with self.answer("Remove any of the streaming apps", "Remove Netflix?", "Remove YouTube?"):
+            self.assertEqual(self.run_cli("uninstall"), 0, self.errors)
+        self.assertTrue(self.asked[0].startswith("Remove all of NonSteamApps: its Steam shortcuts and"))
+        self.assertIn("Remove HBO Max?", self.asked)
+        self.assertIn("Remove Element?", self.asked)
+        self.assertEqual(self.asked[-1], "Also delete their sign-ins and data for every Steam account?")
+        self.assertEqual(sorted(config.Record.load(self.paths.record).managed()), ["element", "hbomax"])
+        self.assertEqual(sorted(self.entries(ALPHA)), ["Element", "HBO Max"])
+        self.assertTrue(self.paths.launcher.is_file())
+        self.assertIn("Removed YouTube (VacuumTube) and Netflix", self.errors)
+
+    def test_nothing_chosen_removes_nothing(self):
+        self.install("youtube")
+        with self.answer():
+            self.assertEqual(self.run_cli("uninstall"), 0, self.errors)
+            self.assertEqual(self.run_cli("remove"), 0, self.errors)
+        self.assertIn("Nothing was removed", self.errors)
+        self.assertEqual(config.Record.load(self.paths.record).managed(), ["youtube"])
+
+    def youtube_folder(self):
+        folder = apps.by_id("youtube").home(self.home) / f"config/VacuumTube-steam-{ALPHA}"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def test_the_uninstaller_removes_everything_and_asks_about_sign_ins(self):
+        self.install("youtube")
+        folder = self.youtube_folder()
+        with self.answer("Remove all of NonSteamApps"):
+            self.assertEqual(self.run_cli("uninstall"), 0, self.errors)
+        self.assertEqual(self.asked[-1], "Also delete every app's sign-ins and your settings?")
+        self.assertFalse(self.paths.launcher.exists())
+        self.assertTrue(folder.is_dir())
+        self.assertTrue(self.paths.config.is_dir())
+
+    def test_the_uninstaller_deletes_sign_ins_when_asked_to(self):
+        self.install("youtube")
+        folder = self.youtube_folder()
+        with self.answer("Remove all of NonSteamApps", "Also delete"):
+            self.assertEqual(self.run_cli("uninstall"), 0, self.errors)
+        self.assertFalse(folder.exists())
+        self.assertFalse(self.paths.config.exists())
+
+    def test_remove_without_names_asks_about_each_installed_app_and_purge_skips_that_question(self):
+        self.install("youtube", "element")
+        with self.answer("Remove Element?"):
+            self.assertEqual(self.run_cli("remove", "--purge"), 0, self.errors)
+        self.assertEqual(self.asked, ["Remove YouTube?", "Remove Element?"])
+        self.assertEqual(config.Record.load(self.paths.record).managed(), ["youtube"])
+
+    def test_without_a_terminal_remove_needs_the_apps_named(self):
+        self.install("youtube")
+        self.assertEqual(self.run_cli("remove"), 1)
+        self.assertIn("name the apps to remove, for example: nonsteamapps remove youtube", self.errors)
+        self.assertEqual(self.run_cli("remove", "--yes"), 1)
+
+
+class CommandOnPathTests(CliTestCase):
+    def test_the_install_links_the_command_and_puts_its_folder_on_path_once_and_the_uninstall_takes_both_away(self):
+        bashrc = self.home / ".bashrc"
+        bashrc.write_text("alias ls='ls --color=auto'\n")
+        self.install("youtube")
+        link = self.home / ".local/bin/nonsteamapps"
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(os.path.samefile(link, self.paths.launcher))
+        self.assertEqual(bashrc.read_text(), "alias ls='ls --color=auto'\n" + onpath.BLOCK)
+        self.assertIn("Added the nonsteamapps command; in a new Konsole window, run it by its name", self.errors)
+        link.unlink()
+        self.install("youtube")
+        self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
+        self.assertFalse(os.path.lexists(link))
+        self.assertEqual(bashrc.read_text().count(onpath.BEGIN), 1)
+        self.assertEqual(self.run_cli("uninstall", "--yes"), 0, self.errors)
+        self.assertEqual(bashrc.read_text(), "alias ls='ls --color=auto'\n")
+        self.assertIn("Took the nonsteamapps command off your PATH", self.errors)
+
+    def test_an_update_adds_the_command_to_an_install_without_it_and_someone_elses_stays(self):
+        self.install("youtube")
+        link = self.home / ".local/bin/nonsteamapps"
+        link.unlink()
+        link.write_text("#!/bin/sh\n")
+        self.paths.command_record.unlink()
+        self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
+        self.assertFalse(link.is_symlink())
+        self.assertIn(f"{link} is not NonSteamApps', so it stays; run NonSteamApps as {self.paths.launcher}", self.errors)
+        self.assertEqual(self.run_cli("uninstall", "--yes"), 0, self.errors)
+        self.assertEqual(link.read_text(), "#!/bin/sh\n")
 
 
 class RemovalTests(CliTestCase):

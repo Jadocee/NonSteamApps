@@ -66,6 +66,11 @@ class Paths:
         return self.state / "artwork.json"
 
     @property
+    def command_record(self) -> Path:
+        """What NonSteamApps added to put its command on the user's ``PATH`` (see :mod:`onpath`)."""
+        return self.state / "command.json"
+
+    @property
     def taskbar_record(self) -> Path:
         """The launchers of SteamOS's own apps NonSteamApps pinned to Desktop Mode's taskbar, or found pinned (see :func:`desktop.pin_once`)."""
         return self.state / "taskbar.json"

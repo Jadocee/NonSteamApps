@@ -17,7 +17,8 @@ import _fakes
 import _paths
 from _fakes import ALPHA, BETA
 from nonsteamapps import (
-    __version__, apps, artwork, browser, cli, collection, compat, config, desktop, device, lichii, onpath, nx2, presence, remote, selfupdate, steam, ui, vdf,
+    __version__, apps, artwork, browser, cli, collection, compat, config, desktop, device, lichii, onpath, nx2, presence, remote, remotekeys, selfupdate,
+    steam, ui, vdf,
 )
 
 PSN_LOGIN = ("https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code"
@@ -82,12 +83,21 @@ class CliTestCase(unittest.TestCase):
         patches.append(mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("the tests reach no network")))
         self.reload_cecd = mock.MagicMock(return_value=True)
         patches.append(mock.patch("nonsteamapps.remote.reload_cecd", self.reload_cecd))
+        self.remote_calls = []
+        patches.append(mock.patch("nonsteamapps.remotekeys._available", return_value=True))
+        patches.append(mock.patch("nonsteamapps.remotekeys._systemctl", side_effect=self.remote_systemctl))
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def remote_systemctl(self, *args):
+        self.remote_calls.append(list(args))
+        if args[0] == "is-active":
+            return subprocess.CompletedProcess(args, 3, "inactive\n", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
 
     def download_icon(self, url):
         if url not in self.downloads:
@@ -1389,6 +1399,10 @@ class SteamPlayTests(CliTestCase):
         self.assertEqual(fragment.read_text(), remote.cecd_fragment())
         self.assertIn("cecd, which reads the TV's remote, no longer presses keys for the TV's own menus, which TVs leave pressed", self.errors)
         self.assertEqual(self.reload_cecd.call_count, 1)
+        unit = self.paths.systemd / f"{remotekeys.UNIT}.service"
+        self.assertIn(f'ExecStart="{self.paths.launcher}" remote-keys\n', unit.read_text())
+        self.assertIn(["enable", "nonsteamapps-remote.service"], self.remote_calls)
+        self.assertIn("NonSteamApps types the TV remote's keys, each let go 550 ms after the TV's last press", self.errors)
         self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
         self.assertEqual(self.reload_cecd.call_count, 1)
         fragment.unlink()
@@ -1400,6 +1414,41 @@ class SteamPlayTests(CliTestCase):
         self.assertFalse(fragment.exists())
         self.assertIn("Put back cecd's own key mappings for the TV's remote", self.errors)
         self.assertEqual(self.reload_cecd.call_count, 3)
+        self.assertFalse(unit.exists())
+        self.assertIn(["disable", "--now", "nonsteamapps-remote.service"], self.remote_calls)
+        self.assertIn("cecd types the TV remote's keys itself again", self.errors)
+
+    def test_remote_keyboard_off_leaves_the_keys_to_cecd(self):
+        self.units.mkdir()
+        (self.units / remote.CECD_UNIT).write_text("[Unit]\n")
+        self.install("localsend")
+        unit = self.paths.systemd / f"{remotekeys.UNIT}.service"
+        self.assertTrue(unit.exists())
+        self.assertEqual(self.run_cli("doctor"), 0, self.errors)
+        self.assertIn(f"TV remote  cecd's keyboard (nonsteamapps-remote.service inactive); see what it sent with: {self.paths.launcher} remote-log",
+                      self.output)
+        config.set_setting(self.paths.settings, remotekeys.SETTING, "off")
+        self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
+        self.assertFalse(unit.exists())
+        self.assertIn("cecd types the TV remote's keys itself again, as REMOTE_KEYBOARD=off asks", self.errors)
+
+    def test_the_remote_log_shows_and_keeps_cecds_lines_and_the_keyboards(self):
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir()
+        arguments = Path(self.tmp.name) / "journalctl.args"
+        line = "Nov 30 21:30:00.000123 steamdeck nonsteamapps[42]: TV pressed up (44 01), 3 ms on the way: key 103 down"
+        (bin_dir / "journalctl").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{arguments}"\necho "{line}"\n')
+        (bin_dir / "journalctl").chmod(0o755)
+        self.units.mkdir()
+        (self.units / remote.CECD_UNIT).write_text("[Unit]\n")
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
+            self.assertEqual(self.run_cli("remote-log", "--since", "10min"), 0, self.errors)
+        self.assertEqual(self.output, line + "\n")
+        self.assertEqual((self.paths.state / remotekeys.LOG).read_text(), line + "\n")
+        self.assertEqual(arguments.read_text().split(), ["--user", "--no-pager", "--output=short-precise", "--unit=cecd.service",
+                                                         "--unit=nonsteamapps-remote.service", "--since=-10min"])
+        self.assertIn("nonsteamapps-remote.service is not running, so only cecd's own lines are shown", self.errors)
+        self.assertIn(f"Saved to {self.paths.state / remotekeys.LOG}", self.errors)
 
     def test_an_update_also_runs_every_app_natively_and_without_steams_overlay(self):
         self.install("localsend")

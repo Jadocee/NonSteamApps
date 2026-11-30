@@ -26,7 +26,7 @@ import os
 import select
 import sys
 import time
-from typing import Callable, FrozenSet, Mapping, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from . import appmenu, config, mpris
 from .apps import App
@@ -59,20 +59,28 @@ def _variant(message: appmenu.Message, signature: str) -> Optional[appmenu.Reade
     return appmenu.Reader.of(message).variant(signature)
 
 
-def mapped_buttons(message: appmenu.Message) -> Optional[FrozenSet[bytes]]:
-    """The UI commands ``cecd`` maps to keys, from the reply to a ``Get`` of its ``Mappings`` (``a(ayq)``)."""
+def mappings(message: appmenu.Message) -> Optional[Dict[bytes, int]]:
+    """Each UI command ``cecd`` maps, with its key, from the reply to a ``Get`` of its ``Mappings`` (``a(ayq)``)."""
     reader = _variant(message, "a(ayq)")
     if reader is None:
         return None
     length = reader.uint32()
     reader.align(8)
     end = reader.offset + length
-    found = set()
+    found = {}
     while reader.offset < end:
         reader.align(8)
-        found.add(reader.byte_array())
-        reader.uint16()
-    return frozenset(found)
+        button = reader.byte_array()
+        found[button] = reader.uint16()
+    return found
+
+
+def mapped_buttons(message: appmenu.Message) -> Optional[FrozenSet[bytes]]:
+    """The UI commands ``cecd`` presses a key for, from the reply to a ``Get`` of its ``Mappings``: those it maps to a
+    key other than 0, which the kernel never passes on, as NonSteamApps' own keyboard has it map them all (see
+    :mod:`remotekeys`)."""
+    found = mappings(message)
+    return None if found is None else frozenset(button for button, key in found.items() if key)
 
 
 def switched_on(message: appmenu.Message) -> Optional[bool]:
@@ -180,7 +188,8 @@ def _print(line: str) -> None:
     print(line, flush=True)
 
 
-def _get(connection: appmenu.Connection, name: str) -> appmenu.Message:
+def config_property(connection: appmenu.Connection, name: str) -> appmenu.Message:
+    """The reply to a ``Get`` of ``cecd``'s configuration property ``name``, without starting a ``cecd`` that is not running."""
     body = bytes(appmenu.Writer().string(CONFIG).string(name).data)
     return connection.call(SERVICE, DAEMON_PATH, PROPERTIES, "Get", "ss", body, appmenu.NO_AUTO_START)
 
@@ -188,8 +197,8 @@ def _get(connection: appmenu.Connection, name: str) -> appmenu.Message:
 def _presses_key(connection: appmenu.Connection, button: bytes) -> Optional[bool]:
     """Whether ``cecd`` presses a key of its keyboard for ``button``, or ``None`` when it cannot tell."""
     try:
-        keyboard = switched_on(_get(connection, "Uinput"))
-        mapped = mapped_buttons(_get(connection, "Mappings"))
+        keyboard = switched_on(config_property(connection, "Uinput"))
+        mapped = mapped_buttons(config_property(connection, "Mappings"))
     except (OSError, *UNREADABLE):
         return None
     if keyboard is False:

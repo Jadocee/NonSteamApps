@@ -1163,7 +1163,7 @@ The owner answered the open questions. Where these answers differ from the text 
       - Item 66's helper stays, for `REMOTE_KEYBOARD=off` and for where the service cannot start. While the keyboard runs, `cecd` maps every button to key 0, which the helper now counts as pressing no key, so it only writes them down.
     - **Not chosen:** keeping the screen on during playback, which would avoid the dimming but not the other wakes. Item 95's option 1, a fix in `cecd` itself, is still where the fix belongs; the service can go once a SteamOS `cecd` reads the TV during its wake.
     - **Not verified:** on a Steam Machine: that `cecd`'s wait is what the owner sees, that gamescope and Steam take NonSteamApps' keyboard as they take `cecd`'s, and that SteamOS's session bus lets the service monitor `MakeActive` and `Wake`. The tests cover the release after 550 milliseconds, late presses and repeats, Steam's setting, the fragment and its link, giving the keys back where `cecd` keeps them or no keyboard can be made, a leftover link, the unit's install and removal, and, on a test bus with a stand-in `cecd` and SteamOS Manager, the monitor's lines. `remote-log` should show what happened the next time the key stays down.
-    - **Checks:** see below.
+    - **Checks**, all passing: lint, the unit tests and the sandbox, on Ubuntu 26.04.1, whose `dbus-daemon` runs the tests on a test bus; the unit tests and the sandbox, on SteamOS 3.9 and on SteamOS 3.10; and a real install of LocalSend from Flathub and its removal, on SteamOS 3.9. The keyring, Flathub and artwork checks cover nothing this changes.
 
 Still open: Maximum Game Resolution (the rest of migration phase 4).
 

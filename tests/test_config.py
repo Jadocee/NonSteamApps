@@ -87,6 +87,21 @@ class RecordTests(unittest.TestCase):
             self.assertFalse(loaded.owns_flatpak("element"))
             loaded.discard("youtube")
             self.assertEqual(loaded.managed(), ["element"])
+            self.assertTrue(loaded.owns_flatpak("youtube"))
+            loaded.save()
+            self.assertEqual(json.loads(path.read_text()), {"version": 1, "apps": {"element": {}}, "flatpaks": ["youtube"]})
+            loaded.forget_flatpak("youtube")
+            self.assertFalse(loaded.owns_flatpak("youtube"))
+
+    def test_a_record_from_before_3_2_1_keeps_which_flatpaks_nonsteamapps_installed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "apps.json"
+            path.write_text('{"version": 1, "apps": {"youtube": {"installed_flatpak": true, "opened_ports": {"public": ["1/tcp"]}}, '
+                            '"element": {"installed_flatpak": false}}}')
+            record = config.Record.load(path)
+            self.assertTrue(record.owns_flatpak("youtube"))
+            self.assertFalse(record.owns_flatpak("element"))
+            self.assertEqual(record.apps, {"youtube": {"opened_ports": {"public": ["1/tcp"]}}, "element": {}})
 
     def test_a_record_from_2_15_drops_its_list_of_offered_apps(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -95,7 +110,7 @@ class RecordTests(unittest.TestCase):
             record = config.Record.load(path)
             self.assertEqual(record.managed(), ["youtube"])
             record.save()
-            self.assertEqual(json.loads(path.read_text()), {"version": 1, "apps": {"youtube": {}}})
+            self.assertEqual(json.loads(path.read_text()), {"version": 1, "apps": {"youtube": {}}, "flatpaks": []})
 
     def test_corrupt_record_starts_empty(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -397,11 +397,14 @@ class ExistingFlatpakTests(CliTestCase):
     def test_uses_an_installed_app_and_never_uninstalls_it(self):
         self.install("element")
         self.assertEqual(self.fake.calls("install"), [])
-        self.assertIn("Element Desktop 1.12.33 is already installed (system installation)", self.errors)
+        self.assertIn("Element Desktop 1.12.33 is installed, not by NonSteamApps (system-wide Flatpak), so it stays installed if the app is removed",
+                      self.errors)
         self.assertFalse(config.Record.load(self.paths.record).owns_flatpak("element"))
+        self.assertEqual(self.run_cli("list"), 0, self.errors)
+        self.assertIn("Element Desktop 1.12.33 (system-wide Flatpak, installed another way)", self.output)
         self.assertEqual(self.run_cli("remove", "element", "--yes"), 0, self.errors)
         self.assertEqual(self.fake.calls("uninstall"), [])
-        self.assertIn("stays installed", self.errors)
+        self.assertIn("Element Desktop stays installed: NonSteamApps did not install it", self.errors)
         self.assertEqual(self.entries(ALPHA), {})
 
 
@@ -1303,6 +1306,24 @@ class RemovalTests(CliTestCase):
         self.assertIn("org.jellyfin.JellyfinDesktop", self.fake.apps())
         self.assertEqual(self.entries(ALPHA), {})
 
+    def test_an_app_nonsteamapps_installed_stays_known_as_its_own(self):
+        self.install("localsend")
+        self.assertIn("Installed LocalSend", self.errors)
+        self.install("localsend")
+        self.assertIn("LocalSend 1.0.0 is installed; NonSteamApps installed it from Flathub, so removing the app uninstalls it", self.errors)
+        self.assertNotIn("not by NonSteamApps", self.errors)
+        self.assertEqual(self.run_cli("list"), 0, self.errors)
+        self.assertRegex(self.output, r"localsend +in use +LocalSend.* \(per-user Flatpak, installed by NonSteamApps\)")
+        self.assertEqual(self.run_cli("remove", "localsend", "--keep-app", "--yes"), 0, self.errors)
+        record = config.Record.load(self.paths.record)
+        self.assertNotIn("localsend", record.managed())
+        self.assertTrue(record.owns_flatpak("localsend"))
+        self.install("localsend")
+        self.assertIn("NonSteamApps installed it from Flathub", self.errors)
+        self.assertEqual(self.run_cli("remove", "localsend", "--yes"), 0, self.errors)
+        self.assertIn("org.localsend.localsend_app", [call[-1] for call in self.fake.calls("uninstall")])
+        self.assertFalse(config.Record.load(self.paths.record).owns_flatpak("localsend"))
+
     def test_uninstall_removes_everything_but_settings_and_sign_ins(self):
         self.install()
         data = apps.by_id("element").home(self.home) / f"config/Element-steam-{ALPHA}"
@@ -1331,7 +1352,7 @@ class InformationTests(CliTestCase):
     def test_list_status_and_doctor(self):
         self.install("youtube")
         self.assertEqual(self.run_cli("list"), 0)
-        self.assertRegex(self.output, r"youtube\s+in use\s+VacuumTube 1\.0\.0 \(user installation, installed by NonSteamApps\)")
+        self.assertRegex(self.output, r"youtube\s+in use\s+VacuumTube 1\.0\.0 \(per-user Flatpak, installed by NonSteamApps\)")
         self.assertRegex(self.output, r"element\s+available\s+not installed")
         self.assertEqual(self.run_cli("steam", "status"), 0)
         self.assertIn(f'Steam account P{BETA} ({BETA}): present "YouTube"', self.output)
@@ -2347,7 +2368,7 @@ class EdenNX2Tests(CliTestCase):
         self.assertIn(f"Switched Eden-NX2 back to {_fakes.NX2_COMMIT[:8]} (2026-10-29); {self.paths.launcher} update switches", self.errors)
         self.assertEqual(cli._nx2(self.paths, self.flatpak).current().commit, _fakes.NX2_COMMIT)
         self.assertEqual(self.run_cli("list"), 0)
-        self.assertIn(f"edennx2   in use     Eden-NX2 {_fakes.NX2_COMMIT[:8]} (2026-10-29), built here from its source (user installation)", self.output)
+        self.assertIn(f"edennx2   in use     Eden-NX2 {_fakes.NX2_COMMIT[:8]} (2026-10-29), built here from its source (per-user Flatpak)", self.output)
         self.assertEqual(self.run_cli("doctor"), 0)
         self.assertIn(f"Eden-NX2   {_fakes.NX2_COMMIT[:8]} (2026-10-29) (also c0ffee00 (2026-10-29)); build log {self.paths.nx2 / 'build.log'}", self.output)
 

@@ -10,7 +10,7 @@ import shlex
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, Iterable, List, Mapping, Optional, Set
 
 from . import device
 from .fsutil import atomic_write_json
@@ -247,14 +247,21 @@ def set_setting(path: Path, key: str, value: str) -> None:
 
 
 class Record:
-    """Which apps NonSteamApps manages, whether it installed each app's Flatpak, and the ports and polkit actions it added for each."""
+    """Which apps NonSteamApps manages, the Flatpaks it installed itself, and the ports and polkit actions it added for each.
 
-    def __init__(self, path: Path, apps: Optional[Dict[str, dict]] = None) -> None:
+    The Flatpaks it installed are kept apart from the apps in use, so that an app taken out of Steam but kept installed
+    (``remove --keep-app``) stays known as NonSteamApps' own, and is told apart at the next install from one installed
+    another way, such as through Discover.
+    """
+
+    def __init__(self, path: Path, apps: Optional[Dict[str, dict]] = None, flatpaks: Iterable[str] = ()) -> None:
         self.path = Path(path)
         self.apps: Dict[str, dict] = apps or {}
+        self.flatpaks: Set[str] = set(flatpaks)
 
     @classmethod
     def load(cls, path: Path) -> "Record":
+        """Read the record; one from before 3.2.1, which kept ``installed_flatpak`` in each app's entry, is read too."""
         try:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -262,17 +269,28 @@ class Record:
         apps = data.get("apps") if isinstance(data, dict) else None
         if not isinstance(apps, dict):
             return cls(path)
-        return cls(path, {key: value for key, value in apps.items() if isinstance(value, dict)})
+        entries = {key: value for key, value in apps.items() if isinstance(value, dict)}
+        flatpaks = {name for name in data.get("flatpaks", []) if isinstance(name, str)} if isinstance(data.get("flatpaks"), list) else set()
+        for key, entry in entries.items():
+            if entry.pop("installed_flatpak", False):
+                flatpaks.add(key)
+        return cls(path, entries, flatpaks)
 
     def managed(self) -> List[str]:
         return list(self.apps)
 
     def owns_flatpak(self, app_id: str) -> bool:
-        return bool(self.apps.get(app_id, {}).get("installed_flatpak"))
+        """Whether NonSteamApps installed the app's Flatpak itself."""
+        return app_id in self.flatpaks
 
     def add(self, app_id: str, installed_flatpak: bool) -> None:
-        entry = self.apps.setdefault(app_id, {})
-        entry["installed_flatpak"] = installed_flatpak or bool(entry.get("installed_flatpak"))
+        self.apps.setdefault(app_id, {})
+        if installed_flatpak:
+            self.flatpaks.add(app_id)
+
+    def forget_flatpak(self, app_id: str) -> None:
+        """Forget that NonSteamApps installed the app's Flatpak, once it is uninstalled or found installed another way."""
+        self.flatpaks.discard(app_id)
 
     def opened_ports(self, app_id: str) -> Dict[str, List[str]]:
         """Firewall ports NonSteamApps opened for the app, by zone."""
@@ -302,4 +320,4 @@ class Record:
         self.apps.pop(app_id, None)
 
     def save(self) -> None:
-        atomic_write_json(self.path, {"version": 1, "apps": self.apps})
+        atomic_write_json(self.path, {"version": 1, "apps": self.apps, "flatpaks": sorted(self.flatpaks)})

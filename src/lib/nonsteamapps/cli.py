@@ -584,7 +584,11 @@ def _install_app(paths: Paths, flatpak: Flatpak, record: Record, app: App, found
         record.add(app.id, installed_flatpak=True)
     elif found:
         version = f" {found.version}" if found.version else ""
-        ui.ok(f"{app.client}{version} is already installed ({found.installation} installation)")
+        if record.owns_flatpak(app.id) and found.installation == "user":
+            ui.ok(f"{app.client}{version} is installed; NonSteamApps installed it from Flathub, so removing the app uninstalls it")
+        else:
+            record.forget_flatpak(app.id)
+            ui.ok(f"{app.client}{version} is installed, not by NonSteamApps ({_where(found)}), so it stays installed if the app is removed")
         record.add(app.id, installed_flatpak=False)
     else:
         ui.log(f"Installing {app.client} from Flathub ({app.ref})")
@@ -592,6 +596,12 @@ def _install_app(paths: Paths, flatpak: Flatpak, record: Record, app: App, found
         record.add(app.id, installed_flatpak=True)
         ui.ok(f"Installed {app.client}")
     _link(paths, app)
+
+
+def _where(found: Installed) -> str:
+    """Which of Flatpak's installations holds an app, in words: ``user`` is Flatpak's name for the per-user one, which says
+    nothing of who installed the app."""
+    return {"user": "per-user Flatpak", "system": "system-wide Flatpak"}.get(found.installation, f"Flatpak installation {found.installation}")
 
 
 def _installed_version(flatpak: Flatpak, app: App) -> str:
@@ -641,18 +651,19 @@ def _purge(paths: Paths, app: App, remaining: Sequence[App] = ()) -> None:
 
 
 def _uninstall_flatpaks(flatpak: Flatpak, record: Record, chosen: Sequence[App]) -> None:
-    installed = flatpak.installed() if flatpak.available() else {}
+    listed = flatpak.available()
+    installed = flatpak.installed() if listed else {}
     removed = False
     for app in chosen:
         found = installed.get(app.flatpak)
-        if found is None:
-            continue
-        if record.owns_flatpak(app.id) and found.installation == "user":
+        if found is not None and record.owns_flatpak(app.id) and found.installation == "user":
             ui.log(f"Uninstalling {app.client}")
             flatpak.uninstall(app.ref)
             removed = True
-        else:
-            ui.info(f"{app.client} stays installed: it was installed before NonSteamApps")
+        elif found is not None:
+            ui.info(f"{app.client} stays installed: NonSteamApps did not install it")
+        if found is not None or listed:
+            record.forget_flatpak(app.id)
     if removed:
         flatpak.remove_unused()
 
@@ -1732,7 +1743,7 @@ def _describe(app: App, record: Record, found: Optional[Installed], helium: Opti
     if app.appimage:
         return f"{app.client} {lichii.describe(appimage)}, from its GitHub releases" if appimage else "not installed"
     if app.from_source:
-        return f"{app.client} {nx2.describe(built)}, built here from its source ({found.installation} installation)" if found else "not installed"
+        return f"{app.client} {nx2.describe(built)}, built here from its source ({_where(found)})" if found else "not installed"
     if app.system:
         command = shutil.which(app.system.command)
         return f"{app.client} from the system ({command})" if command else f"not found ({app.system.command})"
@@ -1741,8 +1752,8 @@ def _describe(app: App, record: Record, found: Optional[Installed], helium: Opti
     if found is None:
         return "not installed"
     version = f" {found.version}" if found.version else ""
-    origin = ", installed by NonSteamApps" if record.owns_flatpak(app.id) else ""
-    return f"{app.client}{version} ({found.installation} installation{origin})"
+    origin = "installed by NonSteamApps" if record.owns_flatpak(app.id) and found.installation == "user" else "installed another way"
+    return f"{app.client}{version} ({_where(found)}, {origin})"
 
 
 def cmd_list(args, paths: Paths, flatpak: Flatpak) -> int:

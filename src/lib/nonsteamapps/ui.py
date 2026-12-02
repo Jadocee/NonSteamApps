@@ -61,6 +61,17 @@ def bold(text: str) -> str:
     return _paint("1", text)
 
 
+def interactive() -> bool:
+    """Whether a question reaches someone: there is a terminal to ask on, and ``--yes`` does not answer for them."""
+    if assume_yes:
+        return False
+    try:
+        with open("/dev/tty", encoding="utf-8"):
+            return True
+    except OSError:
+        return False
+
+
 def confirm(question: str, default: bool = False, unattended: Optional[bool] = None) -> bool:
     """Ask a yes/no question on the terminal; without one, return ``unattended``, or else ``default``."""
     if assume_yes:

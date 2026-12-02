@@ -165,6 +165,8 @@ check "the artwork was copied" test "$(find "$STEAM/userdata/222/config/grid" -n
 check "Helium was unpacked and made current" test -x "$PROGRAM/helium/current/helium-wrapper"
 check "KytyPS5 was unpacked and made current" test -x "$PROGRAM/kytyps5/current/kyty_launcher"
 check "Lichii's AppImage was installed and made current" test -x "$PROGRAM/lichii/current/lichii.AppImage"
+check "the nonsteamapps command is linked in ~/.local/bin" test "$(readlink "$HOME_DIR/.local/bin/nonsteamapps")" == "$PROGRAM/bin/nonsteamapps"
+check "a new Konsole finds the command by its name" test "$(env -i HOME="$HOME_DIR" PATH=/usr/bin:/bin bash --rcfile "$HOME_DIR/.bashrc" -ic 'command -v nonsteamapps' 2>/dev/null)" == "$HOME_DIR/.local/bin/nonsteamapps"
 check "YouTube's capsule was drawn around VacuumTube's own icon" test "$(head -c 17 "$(grid_file 222 YouTube p.png)")" == "fake png capsule "
 check "Helium's hero was drawn around the icon in Helium's release" test "$(head -c 15 "$(grid_file 222 Helium _hero.jpg)")" == "fake jpeg hero "
 check "a site that names no icon keeps NonSteamApps' artwork" cmp -s "$(grid_file 222 Netflix p.png)" "$PROGRAM/artwork/netflix/capsule.png"
@@ -337,6 +339,8 @@ run "$ROOT/uninstall.sh" --yes >"$WORK/uninstall.log" 2>&1 || {
     exit 1
 }
 check "only the app profiles remain" test "$(ls "$PROGRAM")" == "profiles"
+check "the command left ~/.local/bin" test ! -e "$HOME_DIR/.local/bin/nonsteamapps"
+check "and its block left ~/.bashrc" test -z "$(grep -F NonSteamApps "$HOME_DIR/.bashrc" 2>/dev/null)"
 check "KytyPS5's save stayed, without its programs" test -d "$KYTY_HOME/_SaveData/PPSA00000" -a ! -e "$KYTY_HOME/kyty_launcher"
 check "Lichii's settings stayed, without its AppImages" test -f "$LICHII_HOME/user/config/qt-config.ini" -a ! -e "$PROGRAM/lichii"
 check "the shortcuts are gone" test -z "$(shortcut_names 111)$(shortcut_names 222)"

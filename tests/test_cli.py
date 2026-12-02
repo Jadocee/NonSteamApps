@@ -17,7 +17,8 @@ import _fakes
 import _paths
 from _fakes import ALPHA, BETA
 from nonsteamapps import (
-    __version__, apps, artwork, browser, cli, collection, compat, config, desktop, device, lichii, nx2, presence, remote, selfupdate, steam, ui, vdf,
+    __version__, apps, artwork, browser, cli, collection, compat, config, desktop, device, lichii, onpath, nx2, presence, remote, remotekeys, selfupdate,
+    steam, ui, vdf,
 )
 
 PSN_LOGIN = ("https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code"
@@ -65,6 +66,8 @@ class CliTestCase(unittest.TestCase):
         patches.append(mock.patch("nonsteamapps.cli.cecwatch.watch", return_value=0))
         patches.append(mock.patch("nonsteamapps.cli.sleepwatch.watch", return_value=0))
         patches.append(mock.patch("nonsteamapps.desktop.plasma_running", return_value=False))
+        self.interactive = mock.patch("nonsteamapps.ui.interactive", return_value=False)
+        patches.append(self.interactive)
         self.branch = _fakes.NX2_COMMIT
         patches.append(mock.patch("nonsteamapps.nx2.remote_refs", side_effect=lambda repository, fetch=None: {"refs/heads/eden-nx2": self.branch}))
         patches.append(mock.patch.multiple("nonsteamapps.nx2", BUILD_SPACE=0, SDK_SPACE=0))
@@ -80,12 +83,21 @@ class CliTestCase(unittest.TestCase):
         patches.append(mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("the tests reach no network")))
         self.reload_cecd = mock.MagicMock(return_value=True)
         patches.append(mock.patch("nonsteamapps.remote.reload_cecd", self.reload_cecd))
+        self.remote_calls = []
+        patches.append(mock.patch("nonsteamapps.remotekeys._available", return_value=True))
+        patches.append(mock.patch("nonsteamapps.remotekeys._systemctl", side_effect=self.remote_systemctl))
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def remote_systemctl(self, *args):
+        self.remote_calls.append(list(args))
+        if args[0] == "is-active":
+            return subprocess.CompletedProcess(args, 3, "inactive\n", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
 
     def download_icon(self, url):
         if url not in self.downloads:
@@ -385,11 +397,14 @@ class ExistingFlatpakTests(CliTestCase):
     def test_uses_an_installed_app_and_never_uninstalls_it(self):
         self.install("element")
         self.assertEqual(self.fake.calls("install"), [])
-        self.assertIn("Element Desktop 1.12.33 is already installed (system installation)", self.errors)
+        self.assertIn("Element Desktop 1.12.33 is installed, not by NonSteamApps (system-wide Flatpak), so it stays installed if the app is removed",
+                      self.errors)
         self.assertFalse(config.Record.load(self.paths.record).owns_flatpak("element"))
+        self.assertEqual(self.run_cli("list"), 0, self.errors)
+        self.assertIn("Element Desktop 1.12.33 (system-wide Flatpak, installed another way)", self.output)
         self.assertEqual(self.run_cli("remove", "element", "--yes"), 0, self.errors)
         self.assertEqual(self.fake.calls("uninstall"), [])
-        self.assertIn("stays installed", self.errors)
+        self.assertIn("Element Desktop stays installed: NonSteamApps did not install it", self.errors)
         self.assertEqual(self.entries(ALPHA), {})
 
 
@@ -1149,6 +1164,108 @@ class BitwardenLinkTests(CliTestCase):
         self.assertFalse(self.policy().exists())
 
 
+class ChooseToRemoveTests(CliTestCase):
+    """The uninstaller and ``remove`` without names, asking someone at a terminal."""
+
+    def answer(self, *yes):
+        """Answer yes to each question that starts with one of ``yes``, and no to the rest; keep the questions asked."""
+        self.asked = []
+
+        def reply(question, default=False, unattended=None):
+            self.asked.append(question)
+            return question.startswith(yes)
+        return mock.patch.multiple("nonsteamapps.ui", confirm=mock.Mock(side_effect=reply), interactive=mock.Mock(return_value=True))
+
+    def test_the_uninstaller_can_remove_chosen_apps_and_keep_nonsteamapps(self):
+        self.install("youtube", "netflix", "hbomax", "element")
+        with self.answer("Remove any of the streaming apps", "Remove Netflix?", "Remove YouTube?"):
+            self.assertEqual(self.run_cli("uninstall"), 0, self.errors)
+        self.assertTrue(self.asked[0].startswith("Remove all of NonSteamApps: its Steam shortcuts and"))
+        self.assertIn("Remove HBO Max?", self.asked)
+        self.assertIn("Remove Element?", self.asked)
+        self.assertEqual(self.asked[-1], "Also delete their sign-ins and data for every Steam account?")
+        self.assertEqual(sorted(config.Record.load(self.paths.record).managed()), ["element", "hbomax"])
+        self.assertEqual(sorted(self.entries(ALPHA)), ["Element", "HBO Max"])
+        self.assertTrue(self.paths.launcher.is_file())
+        self.assertIn("Removed YouTube (VacuumTube) and Netflix", self.errors)
+
+    def test_nothing_chosen_removes_nothing(self):
+        self.install("youtube")
+        with self.answer():
+            self.assertEqual(self.run_cli("uninstall"), 0, self.errors)
+            self.assertEqual(self.run_cli("remove"), 0, self.errors)
+        self.assertIn("Nothing was removed", self.errors)
+        self.assertEqual(config.Record.load(self.paths.record).managed(), ["youtube"])
+
+    def youtube_folder(self):
+        folder = apps.by_id("youtube").home(self.home) / f"config/VacuumTube-steam-{ALPHA}"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def test_the_uninstaller_removes_everything_and_asks_about_sign_ins(self):
+        self.install("youtube")
+        folder = self.youtube_folder()
+        with self.answer("Remove all of NonSteamApps"):
+            self.assertEqual(self.run_cli("uninstall"), 0, self.errors)
+        self.assertEqual(self.asked[-1], "Also delete every app's sign-ins and your settings?")
+        self.assertFalse(self.paths.launcher.exists())
+        self.assertTrue(folder.is_dir())
+        self.assertTrue(self.paths.config.is_dir())
+
+    def test_the_uninstaller_deletes_sign_ins_when_asked_to(self):
+        self.install("youtube")
+        folder = self.youtube_folder()
+        with self.answer("Remove all of NonSteamApps", "Also delete"):
+            self.assertEqual(self.run_cli("uninstall"), 0, self.errors)
+        self.assertFalse(folder.exists())
+        self.assertFalse(self.paths.config.exists())
+
+    def test_remove_without_names_asks_about_each_installed_app_and_purge_skips_that_question(self):
+        self.install("youtube", "element")
+        with self.answer("Remove Element?"):
+            self.assertEqual(self.run_cli("remove", "--purge"), 0, self.errors)
+        self.assertEqual(self.asked, ["Remove YouTube?", "Remove Element?"])
+        self.assertEqual(config.Record.load(self.paths.record).managed(), ["youtube"])
+
+    def test_without_a_terminal_remove_needs_the_apps_named(self):
+        self.install("youtube")
+        self.assertEqual(self.run_cli("remove"), 1)
+        self.assertIn("name the apps to remove, for example: nonsteamapps remove youtube", self.errors)
+        self.assertEqual(self.run_cli("remove", "--yes"), 1)
+
+
+class CommandOnPathTests(CliTestCase):
+    def test_the_install_links_the_command_and_puts_its_folder_on_path_once_and_the_uninstall_takes_both_away(self):
+        bashrc = self.home / ".bashrc"
+        bashrc.write_text("alias ls='ls --color=auto'\n")
+        self.install("youtube")
+        link = self.home / ".local/bin/nonsteamapps"
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(os.path.samefile(link, self.paths.launcher))
+        self.assertEqual(bashrc.read_text(), "alias ls='ls --color=auto'\n" + onpath.BLOCK)
+        self.assertIn("Added the nonsteamapps command; in a new Konsole window, run it by its name", self.errors)
+        link.unlink()
+        self.install("youtube")
+        self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
+        self.assertFalse(os.path.lexists(link))
+        self.assertEqual(bashrc.read_text().count(onpath.BEGIN), 1)
+        self.assertEqual(self.run_cli("uninstall", "--yes"), 0, self.errors)
+        self.assertEqual(bashrc.read_text(), "alias ls='ls --color=auto'\n")
+        self.assertIn("Took the nonsteamapps command off your PATH", self.errors)
+
+    def test_an_update_adds_the_command_to_an_install_without_it_and_someone_elses_stays(self):
+        self.install("youtube")
+        link = self.home / ".local/bin/nonsteamapps"
+        link.unlink()
+        link.write_text("#!/bin/sh\n")
+        self.paths.command_record.unlink()
+        self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
+        self.assertFalse(link.is_symlink())
+        self.assertIn(f"{link} is not NonSteamApps', so it stays; run NonSteamApps as {self.paths.launcher}", self.errors)
+        self.assertEqual(self.run_cli("uninstall", "--yes"), 0, self.errors)
+        self.assertEqual(link.read_text(), "#!/bin/sh\n")
+
+
 class RemovalTests(CliTestCase):
     def test_remove_with_purge_deletes_only_per_account_data(self):
         self.install("youtube", "element")
@@ -1189,6 +1306,24 @@ class RemovalTests(CliTestCase):
         self.assertIn("org.jellyfin.JellyfinDesktop", self.fake.apps())
         self.assertEqual(self.entries(ALPHA), {})
 
+    def test_an_app_nonsteamapps_installed_stays_known_as_its_own(self):
+        self.install("localsend")
+        self.assertIn("Installed LocalSend", self.errors)
+        self.install("localsend")
+        self.assertIn("LocalSend 1.0.0 is installed; NonSteamApps installed it from Flathub, so removing the app uninstalls it", self.errors)
+        self.assertNotIn("not by NonSteamApps", self.errors)
+        self.assertEqual(self.run_cli("list"), 0, self.errors)
+        self.assertRegex(self.output, r"localsend +in use +LocalSend.* \(per-user Flatpak, installed by NonSteamApps\)")
+        self.assertEqual(self.run_cli("remove", "localsend", "--keep-app", "--yes"), 0, self.errors)
+        record = config.Record.load(self.paths.record)
+        self.assertNotIn("localsend", record.managed())
+        self.assertTrue(record.owns_flatpak("localsend"))
+        self.install("localsend")
+        self.assertIn("NonSteamApps installed it from Flathub", self.errors)
+        self.assertEqual(self.run_cli("remove", "localsend", "--yes"), 0, self.errors)
+        self.assertIn("org.localsend.localsend_app", [call[-1] for call in self.fake.calls("uninstall")])
+        self.assertFalse(config.Record.load(self.paths.record).owns_flatpak("localsend"))
+
     def test_uninstall_removes_everything_but_settings_and_sign_ins(self):
         self.install()
         data = apps.by_id("element").home(self.home) / f"config/Element-steam-{ALPHA}"
@@ -1217,7 +1352,7 @@ class InformationTests(CliTestCase):
     def test_list_status_and_doctor(self):
         self.install("youtube")
         self.assertEqual(self.run_cli("list"), 0)
-        self.assertRegex(self.output, r"youtube\s+in use\s+VacuumTube 1\.0\.0 \(user installation, installed by NonSteamApps\)")
+        self.assertRegex(self.output, r"youtube\s+in use\s+VacuumTube 1\.0\.0 \(per-user Flatpak, installed by NonSteamApps\)")
         self.assertRegex(self.output, r"element\s+available\s+not installed")
         self.assertEqual(self.run_cli("steam", "status"), 0)
         self.assertIn(f'Steam account P{BETA} ({BETA}): present "YouTube"', self.output)
@@ -1285,6 +1420,10 @@ class SteamPlayTests(CliTestCase):
         self.assertEqual(fragment.read_text(), remote.cecd_fragment())
         self.assertIn("cecd, which reads the TV's remote, no longer presses keys for the TV's own menus, which TVs leave pressed", self.errors)
         self.assertEqual(self.reload_cecd.call_count, 1)
+        unit = self.paths.systemd / f"{remotekeys.UNIT}.service"
+        self.assertIn(f'ExecStart="{self.paths.launcher}" remote-keys\n', unit.read_text())
+        self.assertIn(["enable", "nonsteamapps-remote.service"], self.remote_calls)
+        self.assertIn("NonSteamApps types the TV remote's keys, each let go 550 ms after the TV's last press", self.errors)
         self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
         self.assertEqual(self.reload_cecd.call_count, 1)
         fragment.unlink()
@@ -1296,6 +1435,41 @@ class SteamPlayTests(CliTestCase):
         self.assertFalse(fragment.exists())
         self.assertIn("Put back cecd's own key mappings for the TV's remote", self.errors)
         self.assertEqual(self.reload_cecd.call_count, 3)
+        self.assertFalse(unit.exists())
+        self.assertIn(["disable", "--now", "nonsteamapps-remote.service"], self.remote_calls)
+        self.assertIn("cecd types the TV remote's keys itself again", self.errors)
+
+    def test_remote_keyboard_off_leaves_the_keys_to_cecd(self):
+        self.units.mkdir()
+        (self.units / remote.CECD_UNIT).write_text("[Unit]\n")
+        self.install("localsend")
+        unit = self.paths.systemd / f"{remotekeys.UNIT}.service"
+        self.assertTrue(unit.exists())
+        self.assertEqual(self.run_cli("doctor"), 0, self.errors)
+        self.assertIn(f"TV remote  cecd's keyboard (nonsteamapps-remote.service inactive); see what it sent with: {self.paths.launcher} remote-log",
+                      self.output)
+        config.set_setting(self.paths.settings, remotekeys.SETTING, "off")
+        self.assertEqual(self.run_cli("update", "--yes", "--no-restart-steam"), 0, self.errors)
+        self.assertFalse(unit.exists())
+        self.assertIn("cecd types the TV remote's keys itself again, as REMOTE_KEYBOARD=off asks", self.errors)
+
+    def test_the_remote_log_shows_and_keeps_cecds_lines_and_the_keyboards(self):
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir()
+        arguments = Path(self.tmp.name) / "journalctl.args"
+        line = "Nov 30 21:30:00.000123 steamdeck nonsteamapps[42]: TV pressed up (44 01), 3 ms on the way: key 103 down"
+        (bin_dir / "journalctl").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{arguments}"\necho "{line}"\n')
+        (bin_dir / "journalctl").chmod(0o755)
+        self.units.mkdir()
+        (self.units / remote.CECD_UNIT).write_text("[Unit]\n")
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
+            self.assertEqual(self.run_cli("remote-log", "--since", "10min"), 0, self.errors)
+        self.assertEqual(self.output, line + "\n")
+        self.assertEqual((self.paths.state / remotekeys.LOG).read_text(), line + "\n")
+        self.assertEqual(arguments.read_text().split(), ["--user", "--no-pager", "--output=short-precise", "--unit=cecd.service",
+                                                         "--unit=nonsteamapps-remote.service", "--since=-10min"])
+        self.assertIn("nonsteamapps-remote.service is not running, so only cecd's own lines are shown", self.errors)
+        self.assertIn(f"Saved to {self.paths.state / remotekeys.LOG}", self.errors)
 
     def test_an_update_also_runs_every_app_natively_and_without_steams_overlay(self):
         self.install("localsend")
@@ -2194,7 +2368,7 @@ class EdenNX2Tests(CliTestCase):
         self.assertIn(f"Switched Eden-NX2 back to {_fakes.NX2_COMMIT[:8]} (2026-10-29); {self.paths.launcher} update switches", self.errors)
         self.assertEqual(cli._nx2(self.paths, self.flatpak).current().commit, _fakes.NX2_COMMIT)
         self.assertEqual(self.run_cli("list"), 0)
-        self.assertIn(f"edennx2   in use     Eden-NX2 {_fakes.NX2_COMMIT[:8]} (2026-10-29), built here from its source (user installation)", self.output)
+        self.assertIn(f"edennx2   in use     Eden-NX2 {_fakes.NX2_COMMIT[:8]} (2026-10-29), built here from its source (per-user Flatpak)", self.output)
         self.assertEqual(self.run_cli("doctor"), 0)
         self.assertIn(f"Eden-NX2   {_fakes.NX2_COMMIT[:8]} (2026-10-29) (also c0ffee00 (2026-10-29)); build log {self.paths.nx2 / 'build.log'}", self.output)
 

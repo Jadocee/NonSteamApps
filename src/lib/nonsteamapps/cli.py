@@ -16,7 +16,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import (
     __version__, appmenu, apps, artwork, browser, cecwatch, collection, compat, config, controllers, desktop, device, devtools, display,
-    kyty, layouts, lichii, links, nx2, polkit, presence, remote, selfupdate, signin, sleepwatch, steam, steamclient, timer, ui, x11,
+    kyty, layouts, lichii, links, nx2, onpath, polkit, presence, remote, remotekeys, selfupdate, signin, sleepwatch, steam, steamclient, timer, ui, x11,
 )
 from . import account as accounts
 from .apps import App
@@ -584,7 +584,11 @@ def _install_app(paths: Paths, flatpak: Flatpak, record: Record, app: App, found
         record.add(app.id, installed_flatpak=True)
     elif found:
         version = f" {found.version}" if found.version else ""
-        ui.ok(f"{app.client}{version} is already installed ({found.installation} installation)")
+        if record.owns_flatpak(app.id) and found.installation == "user":
+            ui.ok(f"{app.client}{version} is installed; NonSteamApps installed it from Flathub, so removing the app uninstalls it")
+        else:
+            record.forget_flatpak(app.id)
+            ui.ok(f"{app.client}{version} is installed, not by NonSteamApps ({_where(found)}), so it stays installed if the app is removed")
         record.add(app.id, installed_flatpak=False)
     else:
         ui.log(f"Installing {app.client} from Flathub ({app.ref})")
@@ -592,6 +596,12 @@ def _install_app(paths: Paths, flatpak: Flatpak, record: Record, app: App, found
         record.add(app.id, installed_flatpak=True)
         ui.ok(f"Installed {app.client}")
     _link(paths, app)
+
+
+def _where(found: Installed) -> str:
+    """Which of Flatpak's installations holds an app, in words: ``user`` is Flatpak's name for the per-user one, which says
+    nothing of who installed the app."""
+    return {"user": "per-user Flatpak", "system": "system-wide Flatpak"}.get(found.installation, f"Flatpak installation {found.installation}")
 
 
 def _installed_version(flatpak: Flatpak, app: App) -> str:
@@ -641,18 +651,19 @@ def _purge(paths: Paths, app: App, remaining: Sequence[App] = ()) -> None:
 
 
 def _uninstall_flatpaks(flatpak: Flatpak, record: Record, chosen: Sequence[App]) -> None:
-    installed = flatpak.installed() if flatpak.available() else {}
+    listed = flatpak.available()
+    installed = flatpak.installed() if listed else {}
     removed = False
     for app in chosen:
         found = installed.get(app.flatpak)
-        if found is None:
-            continue
-        if record.owns_flatpak(app.id) and found.installation == "user":
+        if found is not None and record.owns_flatpak(app.id) and found.installation == "user":
             ui.log(f"Uninstalling {app.client}")
             flatpak.uninstall(app.ref)
             removed = True
-        else:
-            ui.info(f"{app.client} stays installed: it was installed before NonSteamApps")
+        elif found is not None:
+            ui.info(f"{app.client} stays installed: NonSteamApps did not install it")
+        if found is not None or listed:
+            record.forget_flatpak(app.id)
     if removed:
         flatpak.remove_unused()
 
@@ -745,6 +756,7 @@ def cmd_install(args, paths: Paths, flatpak: Flatpak) -> int:
             ui.ok(line)
         _remote_only(paths, force=True)
         _pin_konsole(paths)
+        _add_command(paths)
 
         if args.auto_update:
             timer.install(paths)
@@ -799,24 +811,65 @@ def _left_out(chosen: List[App], gone: Sequence[App]) -> List[App]:
     return [app for app in chosen if app not in gone]
 
 
+def _ask_remove(record: Record) -> List[App]:
+    """Ask which installed apps to remove: each app alone, and the apps of a group first together, then one by one;
+    return those chosen, in the order of :data:`apps.APPS`. Enter keeps an app."""
+    managed = _managed(record)
+    ui.info("Choose the apps to remove; Enter keeps an app")
+    chosen: List[App] = []
+    for group, members in apps.asked_together(managed):
+        if group is None or len(members) == 1:
+            if ui.confirm(f"Remove {members[0].name}?", default=False):
+                chosen.append(members[0])
+        elif ui.confirm(f"Remove any of {group.name}: {_names(members)}?", default=False):
+            chosen.extend(member for member in members if ui.confirm(f"Remove {member.name}?", default=True))
+    return [app for app in managed if app in chosen]
+
+
+def _purge_wanted(purge: bool, chosen: Sequence[App]) -> bool:
+    """Whether to delete the sign-ins and data of ``chosen`` too: as ``--purge`` says, or, where someone is asked, as they answer."""
+    if purge or not ui.interactive():
+        return purge
+    return ui.confirm(f"Also delete {'its' if len(chosen) == 1 else 'their'} sign-ins and data for every Steam account?", default=False)
+
+
 def cmd_remove(args, paths: Paths, flatpak: Flatpak) -> int:
     _refuse_root()
-    chosen = _choose(args.apps)
     record = Record.load(paths.record)
-    question = f"Remove {_listing(chosen)} from Steam"
-    question += f" and delete {'its' if len(chosen) == 1 else 'their'} data for every Steam account?" if args.purge else "? Sign-ins are kept."
-    if not ui.confirm(question, default=not args.purge):
-        raise ui.Abort("cancelled")
-    steam_remove(paths, chosen, "all", args.restart_steam)
+    if args.apps:
+        chosen = _choose(args.apps)
+        question = f"Remove {_listing(chosen)} from Steam"
+        question += f" and delete {'its' if len(chosen) == 1 else 'their'} data for every Steam account?" if args.purge else "? Sign-ins are kept."
+        if not ui.confirm(question, default=not args.purge):
+            raise ui.Abort("cancelled")
+        purge = args.purge
+    else:
+        if not ui.interactive():
+            raise ui.Abort(f"name the apps to remove, for example: {config.NAME} remove youtube")
+        if not _managed(record):
+            ui.info("NonSteamApps has installed no apps, so there is nothing to remove")
+            return 0
+        chosen = _ask_remove(record)
+        if not chosen:
+            ui.info("Nothing was removed")
+            return 0
+        purge = _purge_wanted(args.purge, chosen)
+    return _remove_apps(paths, flatpak, record, chosen, purge, args.keep_app, args.restart_steam)
+
+
+def _remove_apps(paths: Paths, flatpak: Flatpak, record: Record, chosen: Sequence[App], purge: bool, keep_app: bool,
+                 restart: bool) -> int:
+    """Remove ``chosen`` from Steam and, unless ``keep_app``, uninstall those NonSteamApps installed, with what nothing else uses."""
+    steam_remove(paths, chosen, "all", restart)
     remaining = [app for app in _managed(record) if app not in chosen]
     for app in chosen:
         for link in (paths.app_link(app.id), paths.shared_app_link(app.id)):
             link.unlink(missing_ok=True)
         _remove_from_desktop(paths, app)
         _studio(paths).forget(app.id)
-        if args.purge:
+        if purge:
             _purge(paths, app, remaining)
-    if not args.keep_app:
+    if not keep_app:
         _close_ports(record, chosen)
         _remove_polkit_actions(paths, record, chosen)
         _uninstall_flatpaks(flatpak, record, chosen)
@@ -825,19 +878,19 @@ def cmd_remove(args, paths: Paths, flatpak: Flatpak) -> int:
     record.save()
     for line in _link_hosts(paths, record):
         ui.ok(line)
-    if not args.keep_app and not any(app.browser for app in _managed(record)) and paths.helium.exists():
+    if not keep_app and not any(app.browser for app in _managed(record)) and paths.helium.exists():
         _runtime(paths).remove()
         ui.ok("Removed Helium, which no other app uses")
-    if not args.keep_app and not any(app.release for app in _managed(record)) and paths.kyty.exists():
+    if not keep_app and not any(app.release for app in _managed(record)) and paths.kyty.exists():
         _unlink_kyty_homes(paths)
         _kyty(paths).remove()
         kept = (paths.profiles / "kytyps5").is_dir()
         ui.ok("Removed KytyPS5's builds" + (f"; each Steam account's saves and settings stay in {paths.profiles / 'kytyps5'}" if kept else ""))
-    if not args.keep_app and not any(app.appimage for app in _managed(record)) and paths.lichii.exists():
+    if not keep_app and not any(app.appimage for app in _managed(record)) and paths.lichii.exists():
         _lichii(paths).remove()
         kept = (paths.profiles / "lichii").is_dir()
         ui.ok("Removed Lichii's builds" + (f"; each Steam account's saves and settings stay in {paths.profiles / 'lichii'}" if kept else ""))
-    if not args.keep_app and not any(app.from_source for app in _managed(record)) and paths.nx2.exists():
+    if not keep_app and not any(app.from_source for app in _managed(record)) and paths.nx2.exists():
         _nx2(paths, flatpak).remove()
         ui.ok("Removed Eden-NX2's source, builds and build caches")
     ui.ok(f"Removed {_listing(chosen)}")
@@ -901,6 +954,20 @@ def _remove_from_desktop(paths: Paths, app: App) -> None:
     entry.unlink(missing_ok=True)
 
 
+def _add_command(paths: Paths) -> None:
+    """Put ``nonsteamapps`` on the user's ``PATH``, once (see :mod:`onpath`)."""
+    found = onpath.add_once(paths.launcher, paths.home, paths.command_record)
+    if "link" in found or "bashrc" in found:
+        ui.ok(f"Added the {config.NAME} command; in a new Konsole window, run it by its name, for example: {config.NAME} remove")
+    if "taken" in found:
+        ui.info(f"{onpath.link_path(paths.home)} is not NonSteamApps', so it stays; run NonSteamApps as {paths.launcher}")
+
+
+def _remove_command(paths: Paths) -> None:
+    if onpath.remove(paths.launcher, paths.home):
+        ui.ok(f"Took the {config.NAME} command off your PATH")
+
+
 def _pin_konsole(paths: Paths) -> None:
     """Pin SteamOS's Konsole to Desktop Mode's taskbar, once, where it is installed (see :func:`desktop.pin_once`)."""
     if not any((folder / KONSOLE).is_file() for folder in APPLICATION_DIRS):
@@ -919,12 +986,27 @@ def _unpin_konsole(paths: Paths) -> None:
 
 
 def _remote_only(paths: Paths, force: bool) -> None:
-    """Keep ``cecd``, which reads the TV's remote, to what the remote means, and put back what NonSteamApps up to 2.52.0
-    changed in Plasma Remote Controllers' settings, which SteamOS no longer uses (see :mod:`remote`)."""
-    if remote.cecd_present() and remote.leave_out_tv_menus(paths.config.parent, paths.state / remote.CECD_RECORD, force):
-        remote.reload_cecd()
-        ui.ok("cecd, which reads the TV's remote, no longer presses keys for the TV's own menus, which TVs leave pressed")
+    """Keep ``cecd``, which reads the TV's remote, to what the remote means, have NonSteamApps' own keyboard type the
+    remote's keys unless ``REMOTE_KEYBOARD`` says otherwise (see :mod:`remotekeys`), and put back what NonSteamApps up
+    to 2.52.0 changed in Plasma Remote Controllers' settings, which SteamOS no longer uses (see :mod:`remote`)."""
+    if remote.cecd_present():
+        if remote.leave_out_tv_menus(paths.config.parent, paths.state / remote.CECD_RECORD, force):
+            remote.reload_cecd()
+            ui.ok("cecd, which reads the TV's remote, no longer presses keys for the TV's own menus, which TVs leave pressed")
+        _remote_keyboard(paths)
     _restore_remote_controllers(paths)
+
+
+def _remote_keyboard(paths: Paths) -> None:
+    if not config.enabled(config.read_settings(paths.settings).get(remotekeys.SETTING), default=True):
+        if remotekeys.remove(paths):
+            ui.ok(f"cecd types the TV remote's keys itself again, as {remotekeys.SETTING}=off asks")
+        return
+    installed = remotekeys.install(paths)
+    if installed is None:
+        ui.warn(f"could not start {remotekeys.UNIT}.service (no systemd user session?), so cecd types the TV remote's keys itself")
+    elif installed:
+        ui.ok("NonSteamApps types the TV remote's keys, each let go 550 ms after the TV's last press, so none stays held when cecd falls behind")
 
 
 def _restore_remote_controllers(paths: Paths) -> None:
@@ -934,6 +1016,8 @@ def _restore_remote_controllers(paths: Paths) -> None:
 
 def _restore_remote(paths: Paths) -> None:
     """Put back what :func:`_remote_only` changed in the settings of the daemon that reads the TV's remote."""
+    if remotekeys.remove(paths):
+        ui.ok("cecd types the TV remote's keys itself again")
     if remote.restore_cecd(paths.config.parent, paths.state / remote.CECD_RECORD):
         remote.reload_cecd()
         ui.ok("Put back cecd's own key mappings for the TV's remote")
@@ -1581,6 +1665,7 @@ def cmd_update(args, paths: Paths, flatpak: Flatpak) -> int:
         timer.refresh(paths)
         _remote_only(paths, force=False)
         _pin_konsole(paths)
+        _add_command(paths)
         for app in managed:
             _link(paths, app)
             if app.desktop:
@@ -1658,7 +1743,7 @@ def _describe(app: App, record: Record, found: Optional[Installed], helium: Opti
     if app.appimage:
         return f"{app.client} {lichii.describe(appimage)}, from its GitHub releases" if appimage else "not installed"
     if app.from_source:
-        return f"{app.client} {nx2.describe(built)}, built here from its source ({found.installation} installation)" if found else "not installed"
+        return f"{app.client} {nx2.describe(built)}, built here from its source ({_where(found)})" if found else "not installed"
     if app.system:
         command = shutil.which(app.system.command)
         return f"{app.client} from the system ({command})" if command else f"not found ({app.system.command})"
@@ -1667,8 +1752,8 @@ def _describe(app: App, record: Record, found: Optional[Installed], helium: Opti
     if found is None:
         return "not installed"
     version = f" {found.version}" if found.version else ""
-    origin = ", installed by NonSteamApps" if record.owns_flatpak(app.id) else ""
-    return f"{app.client}{version} ({found.installation} installation{origin})"
+    origin = "installed by NonSteamApps" if record.owns_flatpak(app.id) and found.installation == "user" else "installed another way"
+    return f"{app.client}{version} ({_where(found)}, {origin})"
 
 
 def cmd_list(args, paths: Paths, flatpak: Flatpak) -> int:
@@ -1766,6 +1851,8 @@ def cmd_doctor(args, paths: Paths, flatpak: Flatpak) -> int:
         ("TV scale", f"{_scale_setting(settings)} (Helium apps, {_names([app for app in apps.APPS if app.tv_scale])})"),
         ("Updates", timer.status(paths)),
     ]
+    if remote.cecd_present():
+        rows.append(("TV remote", f"{remotekeys.status(paths)}; see what it sent with: {paths.launcher} remote-log"))
     root = _steam_root()
     rows.append(("Steam", f"{root} ({'running' if steamclient.running() else 'not running'})" if root else "not found"))
     for label, value in rows:
@@ -1809,24 +1896,71 @@ def cmd_doctor(args, paths: Paths, flatpak: Flatpak) -> int:
     return 0
 
 
+def cmd_remote_keys(args, paths: Paths, flatpak: Flatpak) -> int:
+    return remotekeys.run(args.restore)
+
+
+def cmd_remote_log(args, paths: Paths, flatpak: Flatpak) -> int:
+    """Show ``cecd``'s log and what NonSteamApps' keyboard wrote, together, and keep a copy in the state folder."""
+    if not shutil.which("journalctl"):
+        raise ui.Abort("journalctl is not available, so there is no log to show")
+    saved = paths.state / remotekeys.LOG
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    ui.info(f"What the TV's remote sent, since {remotekeys.since(args.since)}: lines from {remotekeys.UNIT} give each message, how long it took "
+            "to arrive and each key it let go itself; cecd's say when it woke the TV. A copy goes to " + str(saved))
+    if not remote.cecd_present():
+        ui.warn("cecd is not installed here, so there is nothing to show")
+    elif not remotekeys.running(paths):
+        ui.warn(f"{remotekeys.UNIT}.service is not running, so only cecd's own lines are shown")
+    process = subprocess.Popen(remotekeys.log_command(args.since, args.follow), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               text=True, errors="replace")
+    try:
+        with saved.open("w", encoding="utf-8") as copy:
+            for line in process.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                copy.write(line)
+                copy.flush()
+    except KeyboardInterrupt:
+        process.terminate()
+    finally:
+        process.stdout.close()
+        status = process.wait()
+    ui.info(f"Saved to {saved}")
+    return 0 if status in (0, -signal.SIGTERM, -signal.SIGINT) else EXIT_ERROR
+
+
 def cmd_uninstall(args, paths: Paths, flatpak: Flatpak) -> int:
     _refuse_root()
     if not (paths.program / "lib" / config.NAME / "__init__.py").is_file():
         raise ui.Abort(f"refusing to remove unexpected directory {paths.program}")
     record = Record.load(paths.record)
     managed = _managed(record)
-    question = "Remove NonSteamApps and its Steam shortcuts"
-    if managed and not args.keep_apps:
-        question += f", and uninstall {_listing(managed)}"
-    question += ", deleting every app's sign-ins and your settings?" if args.purge else "? Sign-ins and settings are kept."
-    if not ui.confirm(question, default=not args.purge):
-        raise ui.Abort("cancelled")
+    purge = args.purge
+    if managed and ui.interactive():
+        whole = (f"Remove all of NonSteamApps and its Steam shortcuts, keeping {_listing(managed)} installed" if args.keep_apps
+                 else f"Remove all of NonSteamApps: its Steam shortcuts and {_listing(managed)}")
+        if not ui.confirm(f"{whole}? Answer no to choose apps to remove instead", default=False):
+            chosen = _ask_remove(record)
+            if not chosen:
+                ui.info("Nothing was removed")
+                return 0
+            return _remove_apps(paths, flatpak, record, chosen, _purge_wanted(args.purge, chosen), args.keep_apps, args.restart_steam)
+        purge = purge or ui.confirm("Also delete every app's sign-ins and your settings?", default=False)
+    else:
+        question = "Remove NonSteamApps and its Steam shortcuts"
+        if managed and not args.keep_apps:
+            question += f", and uninstall {_listing(managed)}"
+        question += ", deleting every app's sign-ins and your settings?" if purge else "? Sign-ins and settings are kept."
+        if not ui.confirm(question, default=not purge):
+            raise ui.Abort("cancelled")
     ui.log("Removing NonSteamApps")
     steam_remove(paths, managed, "all", args.restart_steam)
     for app in apps.APPS:
         _remove_from_desktop(paths, app)
     _unpin_konsole(paths)
-    if args.purge:
+    _remove_command(paths)
+    if purge:
         for app in managed:
             _purge(paths, app)
     for line in _link_hosts(paths, Record(paths.record)):
@@ -1841,7 +1975,7 @@ def cmd_uninstall(args, paths: Paths, flatpak: Flatpak) -> int:
     timer.remove(paths)
     shutil.rmtree(paths.state, ignore_errors=True)
     _unlink_kyty_homes(paths)
-    if args.purge:
+    if purge:
         shutil.rmtree(paths.config, ignore_errors=True)
         shutil.rmtree(paths.program)
         ui.ok("Removed NonSteamApps")
@@ -1898,7 +2032,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.set_defaults(func=cmd_install)
 
     sub = commands.add_parser("remove", help="remove apps from Steam and uninstall the ones NonSteamApps installed")
-    sub.add_argument("apps", nargs="+", metavar="APP")
+    sub.add_argument("apps", nargs="*", metavar="APP", help="the apps to remove; without any, asks about each installed app")
     sub.add_argument("--purge", action="store_true", help="also delete the apps' data for every Steam account")
     sub.add_argument("--keep-app", action="store_true", help="only remove the Steam shortcut; keep the app installed")
     restart(sub)
@@ -1937,6 +2071,15 @@ def build_parser() -> argparse.ArgumentParser:
     restart(sub)
     common(sub)
     sub.set_defaults(func=cmd_uninstall)
+
+    sub = commands.add_parser("remote-log", help="show what the TV's remote sent and when, to troubleshoot a key that stays pressed")
+    sub.add_argument("--since", default="1h", help="how long ago to start, such as 10min or 2h, or a time, such as 21:30 (default: 1h)")
+    sub.add_argument("-f", "--follow", action="store_true", help="keep showing new lines until Ctrl+C")
+    sub.set_defaults(func=cmd_remote_log)
+
+    sub = commands.add_parser("remote-keys")
+    sub.add_argument("--restore", action="store_true")
+    sub.set_defaults(func=cmd_remote_keys)
 
     sub = commands.add_parser("launch", help="start an app (what Steam runs)")
     sub.add_argument("app", metavar="APP")

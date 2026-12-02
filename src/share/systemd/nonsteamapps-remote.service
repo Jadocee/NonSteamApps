@@ -1,0 +1,17 @@
+[Unit]
+Description=NonSteamApps: types the TV remote's keys, each let go soon after the TV's last press
+After=cecd.service
+PartOf=cecd.service
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+SyslogIdentifier=nonsteamapps-remote
+ExecStart="@LAUNCHER@" remote-keys
+ExecStopPost="@LAUNCHER@" remote-keys --restore
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=cecd.service

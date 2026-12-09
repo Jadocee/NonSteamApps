@@ -1205,6 +1205,36 @@ The owner answered the open questions. Where these answers differ from the text 
       The tests cover the ELD, the sink's JSON and formats, each plan, the values kept and set, the key map, the layout, a launch, an install and the uninstall putting the formats back.
     - **Checks:** see below.
 
+117. **Everything at its newest, again (owner request); version 3.3.0.** The owner asked for everything to be updated. Each part of item 112 was checked again on 9 December 2026.
+    - **SteamOS:** 3.9 is still Valve's Stable release and 3.10 still in Preview; Valve's mirror has `jupiter-3.10` and no `jupiter-3.11` [326]. So both stay supported, as the owner chose in item 112.
+    - **Unchanged:** VacuumTube, Element, Jellyfin Desktop (v2.1.0-pre2), VLC, Eden, chiaki-ng (v1.10.1), ProtonUp-Qt, Protontricks, Eden-NX2 at `50fa86bb`, NexusMods.App v0.21.1, `actions/checkout` v7.0.1, and KDE's runtime 6.11, as 6.12 is still `6.12-beta` [327][328].
+    - **Moved, with what NonSteamApps sets still there [327][329]:**
+      - Signal 8.37.0, whose launch script, password store and Electron are unchanged.
+      - Discord 1.0.173, whose launch script is unchanged.
+      - Bitwarden's store listing.
+      - Prism Launcher 12.0.0: its settings file, the five keys NonSteamApps writes, `dark` and `flat_white`, `--dir` and the shared folders are unchanged. Its first-run wizard now runs before the main window opens.
+      - Flathub's Wine, for Samba 4.25.2.
+      - Bottles 67.11, whose new settings NonSteamApps does not touch.
+    - **Helium:** GitHub marks 0.22.7.1 Latest (Chromium 158.0.8127.107), which NonSteamApps installs; 0.23.0.1 (Chromium 159.0.8154.58) is out but not marked Latest [330].
+      - Both are signed with the key NonSteamApps carries.
+      - Both have the same tarball and the same 19 files.
+      - Both keep every preference `browser.py` writes.
+      - The interface-density and touch patches are unchanged.
+      - Helium's Linux patches moved from `helium-linux` into `helium` itself.
+    - **KytyPS5:** `KytyPS5-2026-12-04-d3e3251` is Latest and its branch's head. It has the same files, and the same settings and choices [331].
+    - **Found and fixed:**
+      - **LocalSend's folder:** Flathub now builds LocalSend 1.19.0, which creates its own data folder before it starts, so it never reads the older one, which item 112 kept for 1.18.2 [327]. NonSteamApps now writes only into the current folder.
+      - **LocalSend's news:** a new settings file records 1.19.0, not 1.18.2, where the installed version cannot be read, so its "What's new" stays closed.
+      - **Lichii's theme:** `build-596` is Latest, with a new launcher design [332]. Its themes are now `lichii` and `lichii_light`, and it reads every older name but two as `lichii` [332]. So Lichii now gets `lichii`, rather than Eden's `colorful_dark`.
+      - **Lichii's news:** `build-596` shows its "What's new" once to an account that has run an earlier build, when it starts without a game, as NonSteamApps starts it [332]. That corrects item 112's "Left as it is". Each start now records the installed build as seen (`last_seen_release`), as a new folder's first start does. A build installed from a file, whose number is unknown, records nothing.
+    - **Left as it is:** Helium 0.23.0.1 until GitHub marks it Latest; Lichii's grid, sized by `game_cover_size`, not the icon size NonSteamApps writes [332].
+    - **Not verified:**
+      - Discord's core, as `dl.discordapp.net` was refused again.
+      - The SHA-256 GitHub records for the newest KytyPS5 and Lichii builds, and whether a release is a prerelease, as GitHub's release pages and API were refused. Latest was read from GitHub's redirect for a release asset, the path NonSteamApps itself downloads from.
+      - On a Steam Machine or a Steam Deck, everything above.
+    - **Rebuilt from the newest:** see below.
+    - **Checks:** see below.
+
 Still open: Maximum Game Resolution (the rest of migration phase 4).
 
 ## Sources
@@ -1549,3 +1579,10 @@ Still open: Maximum Game Resolution (the rest of migration phase 4).
 323. [Qt](https://github.com/qt/qtbase/tree/v6.11.0) 6.11.0: `src/gui/platform/unix/qxkbcommon.cpp` (`XF86Red` to `Qt::Key_Red`, and the other colours) and `src/gui/kernel/qkeysequence.cpp` (their names, `Red` to `Blue`, `Channel Up`, `Media Rewind`, `Media Fast Forward`)
 324. SteamOS 3.9's packages in the test image on 9 December 2026: `xkeyboard-config` 2.48 (`symbols/inet`: `KEY_RED` to `XF86Red` and so on, `KEY_CHANNELUP` to `XF86ChannelUp`), `libpulse` 17.0 (`pactl`), PipeWire 1.6.8 and WirePlumber 0.5
 325. [Linux](https://github.com/torvalds/linux/tree/v6.18) v6.18: `sound/hda/codecs/hdmi/eld.c` (`snd_hdmi_print_eld_info`) and `sound/core/pcm_drm_eld.c` (`snd_print_eld_info`: `sad<N>_coding_type`, `sad<N>_channels`, `monitor_name`, `sad_count`, and the coding types' names, 0x2 AC-3 to 0xc MLP)
+326. Valve's mirror (`steamdeck-packages.steamos.cloud/archlinux-mirror`) on 9 December 2026, with `jupiter-3.10` and no `jupiter-3.11`; and reports of SteamOS 3.10's Preview and 3.9.5 in the Stable channel, as search results summarised them on 9 December 2026, not opened here ([VideoCardz](https://videocardz.com/newz/valve-releases-steamos-3-10-preview-with-amd-hdmi-2-1-support-nvidia-mesh-shaders-and-linux-7-3) among them)
+327. Flathub's manifests on 9 December 2026: `org.signal.Signal` at `d3b3181`, `com.discordapp.Discord` at `4990e23`, `com.bitwarden.desktop` at `2b03432`, `org.localsend.localsend_app` at `8f3cce5` (LocalSend 1.19.0), `org.prismlauncher.PrismLauncher` at `dc9aa5b`, `org.winehq.Wine` at `539d4d7` and `com.usebottles.bottles` at `cb31992`, the rest as in [308]; no permission changed. [LocalSend](https://github.com/localsend/localsend/tree/v1.19.0) at v1.19.0, still `44f48f1`: `app/linux/my_application.cc` and `path_provider_linux` 2.2.2, which falls back to the older folder only while the new one is missing
+328. [KDE's runtime](https://github.com/KDE/flatpak-kde-runtime/tree/qt6.12) at `e301939` (1 December 2026), whose `org.kde.Sdk.json.in` names its branch `6.12-beta`; the tags of VacuumTube's, Element's, Jellyfin Desktop's, chiaki-ng's, NexusMods.App's and `actions/checkout`'s repositories, and Eden-NX2's `eden-nx2` branch, on 9 December 2026
+329. [Prism Launcher](https://github.com/PrismLauncher/PrismLauncher/tree/12.0.0) at 12.0.0 (`9e44e92`), against 11.1.1 (`7d2d3c1`): `launcher/Application.cpp`, `ui/themes/`, `program_info/CMakeLists.txt` and `INIFile.cpp`; [Signal Desktop](https://github.com/signalapp/Signal-Desktop/tree/v8.37.0) v8.37.0 (`e94e95e`) against v8.36.0; [Bottles](https://github.com/bottlesdevs/Bottles/tree/67.11) 67.11 (`c8bd805`) against 67.7
+330. [helium-linux](https://github.com/imputnet/helium-linux) at 0.22.7.1 (`10d9f5c`, 4 December 2026) and 0.23.0.1 (`0609716`, 8 December 2026), and [Helium](https://github.com/imputnet/helium) at 0.22.7 (`9182fe6`) and 0.23.0 (`1d1ed34`): `pubkey.asc`, both releases' tarballs and signatures, `chromium_version.txt`, `package/runtime-files.txt`, the patches for density, touch and extension downloads, and the preferences `browser.py` writes
+331. [KytyPS5](https://github.com/KytyPS5/KytyPS5) at `d3e3251` (4 December 2026), its `KytyPS5-2026-12-04-d3e3251-Linux-x86_64.tar.gz`, `mainDialog.cpp`, `configurationListWidget.cpp`, `configuration.h` and `hostInput.cpp`
+332. [Lichii](https://github.com/zortos293/Lichii) at `build-596` (`bacd3eeb`, 8 December 2026) and its `lichii-linux-x86_64-pgo.AppImage`: `src/lichii/whats_new_dialog.cpp` (`OnStartup`), `src/lichii/main_window.cpp`, `src/qt_common/config/uisettings.h` and `uisettings.cpp` (`last_seen_release`, the themes), `qt_config.cpp` (`ThemeFromConfig`), and commit `3378aa4` (8 December 2026), which archives the notes of builds 596 and 457

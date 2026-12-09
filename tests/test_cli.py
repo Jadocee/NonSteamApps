@@ -2191,8 +2191,10 @@ class LichiiTests(CliTestCase):
         self.assertEqual(environ["QT_QPA_PLATFORM"], "xcb")
         settings = (folder / "user/config/qt-config.ini").read_text()
         for line in ("check_for_updates=false", "fullscreen=true", f"Paths\\gamedirs\\4\\path={switch}", f"Paths\\gamedirs\\5\\path={games}",
-                     "backend=1", "astc_recompression=2"):
+                     "backend=1", "astc_recompression=2", "theme=lichii"):
             self.assertIn(line + "\n", settings)
+        self.assertNotIn("colorful_dark", settings)
+        self.assertEqual((lichii.build_number(tag), "last_seen_release" in settings), (0, False))
         self.assertIn("player_0_button_a=", settings)
         self.assertTrue(switch.is_dir() and games.is_dir())
         self.assertEqual((folder / "user/keys/prod.keys").read_text(), "header_key = 00\n")
@@ -2238,6 +2240,9 @@ class LichiiTests(CliTestCase):
             self.assertEqual(cli._lichii(self.paths).current(), installed)
             self.assertEqual(self.run_cli("update"), 0, self.errors)
         self.assertIn("Updated Lichii to build 84", self.errors)
+        self.launch_lichii()
+        settings = (self.paths.profile("lichii", ALPHA) / "user/config/qt-config.ini").read_text()
+        self.assertIn("last_seen_release\\default=false\nlast_seen_release=84\n", settings)
         self.assertEqual(self.run_cli("rollback", "lichii"), 0, self.errors)
         self.assertEqual(cli._lichii(self.paths).current(), installed)
         self.assertEqual(self.run_cli("doctor"), 0)

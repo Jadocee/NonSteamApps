@@ -273,8 +273,10 @@ def choose(record: Path, root: Optional[Path] = None, run: Optional[Run] = None)
     sink = default_sink(run)
     if sink is None:
         return STEREO_PLAN, "sound: PipeWire's default output could not be read, so stereo"
-    if not sink.hdmi or sink.card is None:
+    if not sink.hdmi:
         return STEREO_PLAN, f"sound: {sink.name} is not HDMI, so stereo"
+    if sink.card is None:
+        return STEREO_PLAN, f"sound: the sound card behind {sink.name} is not known, so stereo"
     capabilities = card_capabilities(sink.card, root)
     if capabilities is None:
         return STEREO_PLAN, f"sound: no device reports its formats on {sink.name}, so stereo"

@@ -500,12 +500,22 @@ NX2_GRAPHICS = (
     *_eden_default("Renderer", "accelerate_astc", "1"),
     *_eden_setting("Renderer", "astc_recompression", "2"),
 )
-LICHII_TV = (*EDEN_TV, *_eden_setting("UI", "check_for_updates", "false"))
+LICHII_TV = (
+    *(entry for entry in EDEN_TV if not entry[1].startswith("theme")),
+    *_eden_setting("UI", "theme", "lichii"),
+    *_eden_setting("UI", "check_for_updates", "false"),
+)
 LICHII_GRAPHICS = (
     *EDEN_GRAPHICS,
     *_eden_default("Renderer", "accelerate_astc", "1"),
     *_eden_default("Renderer", "astc_recompression", "2"),
 )
+def lichii_seen(build: int) -> IniSettings:
+    """Lichii's record of the newest build whose "What's new" it has shown, set to ``build``, so that a start of that
+    build opens without it, as a new data folder's first start does."""
+    return IniSettings("user/config/qt-config.ini", _eden_setting("UI", "last_seen_release", str(build)))
+
+
 PRISM_SETTINGS = IniSettings(
     "prismlauncher.cfg",
     tuple(("General", key, value) for key, value in (

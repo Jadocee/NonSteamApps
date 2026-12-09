@@ -1558,6 +1558,9 @@ def _launch_lichii(paths: Paths, app: App, account: Optional[int], extra: Sequen
     _games_folder(paths, app, account)
     game_mode = steamclient.in_game_mode()
     _console_mode(paths, app, account, settings, game_mode)
+    build = lichii.build_number(runtime.current() or "")
+    if build and apps.lichii_seen(build).apply(folder):
+        print(f"  recorded build {build}'s news as seen, so that Lichii opens without its What's new")
     factor = _app_scale(settings, game_mode, app)
     variables = dict(app.env)
     if factor:

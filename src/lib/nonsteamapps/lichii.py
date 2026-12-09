@@ -46,6 +46,12 @@ def valid_tag(text: str) -> bool:
     return bool(_TAG.match(text or ""))
 
 
+def build_number(tag: str) -> int:
+    """The build number in a ``build-<n>`` tag, or 0 for another tag."""
+    match = _TAG.match(tag or "")
+    return int(match.group(1)) if match and match.group(1) else 0
+
+
 def describe(tag: str) -> str:
     """A build's tag as people read it: its build number, or the start of the SHA-256 of a build installed from a file unchecked."""
     match = _TAG.match(tag or "")

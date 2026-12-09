@@ -1203,7 +1203,7 @@ The owner answered the open questions. Where these answers differ from the text 
       - passthrough through PipeWire to a soundbar or receiver;
       - VA-API's interop in Game Mode.
       The tests cover the ELD, the sink's JSON and formats, each plan, the values kept and set, the key map, the layout, a launch, an install and the uninstall putting the formats back.
-    - **Checks:** see below.
+    - **Checks**, all passing, on the images rebuilt for item 117: lint, the unit tests and the sandbox, on Ubuntu 26.04.1; the unit tests and the sandbox, on SteamOS 3.9 and on SteamOS 3.10; the keyring, on both; every Flatpak still on Flathub, the KDE runtime 6.11 included; every app's artwork, which came out unchanged; and a real install of LocalSend from Flathub, its start in its sandbox and its removal, on SteamOS 3.9 and on SteamOS 3.10.
 
 117. **Everything at its newest, again (owner request); version 3.3.0.** The owner asked for everything to be updated. Each part of item 112 was checked again on 9 December 2026.
     - **SteamOS:** 3.9 is still Valve's Stable release and 3.10 still in Preview; Valve's mirror has `jupiter-3.10` and no `jupiter-3.11` [326]. So both stay supported, as the owner chose in item 112.
@@ -1232,8 +1232,8 @@ The owner answered the open questions. Where these answers differ from the text 
       - Discord's core, as `dl.discordapp.net` was refused again.
       - The SHA-256 GitHub records for the newest KytyPS5 and Lichii builds, and whether a release is a prerelease, as GitHub's release pages and API were refused. Latest was read from GitHub's redirect for a release asset, the path NonSteamApps itself downloads from.
       - On a Steam Machine or a Steam Deck, everything above.
-    - **Rebuilt from the newest:** see below.
-    - **Checks:** see below.
+    - **Rebuilt from the newest:** the three test images were rebuilt without a cache on 9 December 2026: Ubuntu 26.04.1 with Python 3.14.4, ShellCheck 0.11.0 and pyflakes 3.4.0; SteamOS 3.9 with Python 3.14.6, polkit 127, Flatpak 1.18.4, Chromium 150, PipeWire 1.6.8, WirePlumber 0.5.18, libpulse 17.0 and xkeyboard-config 2.48; and SteamOS 3.10 with Python 3.14.8, polkit 128, Flatpak 1.18.4, Chromium 156 and the same sound and keymap packages.
+    - **Checks**, all passing, on the images rebuilt for item 117: lint, the unit tests and the sandbox, on Ubuntu 26.04.1; the unit tests and the sandbox, on SteamOS 3.9 and on SteamOS 3.10; the keyring, on both; every Flatpak still on Flathub, the KDE runtime 6.11 included; every app's artwork, which came out unchanged; and a real install of LocalSend from Flathub, its start in its sandbox and its removal, on SteamOS 3.9 and on SteamOS 3.10.
 
 Still open: Maximum Game Resolution (the rest of migration phase 4).
 

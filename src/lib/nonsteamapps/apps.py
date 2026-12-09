@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from . import device, nx2
+from . import device, jellyfin, nx2
 from .display import TV_HEIGHT
 from .fsutil import atomic_write_bytes, atomic_write_json
 from .layouts import BITWARDEN, BOTTLES, BROWSER, DISCORD, ELEMENT, EMULATOR, FILES, JELLYFIN, LOCALSEND, MINECRAFT, REMOTE_PLAY, SIGNAL, TOOLS, VLC, YOUTUBE
@@ -740,8 +740,20 @@ class JellyfinProfile:
         return None
 
     def reset(self, app_home: Path, shared: bool = False) -> List[Path]:
-        """Jellyfin Desktop takes its TV layout from its arguments, so there is nothing to put back."""
-        return []
+        """Put NonSteamApps' playback settings and the TV remote's key map back in each Steam account's profile (see
+        :mod:`jellyfin`); Jellyfin takes its TV layout from its arguments."""
+        changed = []
+        for name, folder in self.profiles(app_home).items():
+            if not _STEAM_PROFILE.match(name):
+                continue
+            settings = jellyfin.apply(folder, jellyfin.TV, force=True)
+            if jellyfin.place_key_map(folder) or settings:
+                changed.append(folder)
+        return changed
+
+    def account_folder(self, app_home: Path, account: int) -> Optional[Path]:
+        """The folder of the Steam account's profile, once it exists."""
+        return self.profiles(app_home).get(self.name(account))
 
     def profiles(self, app_home: Path) -> Dict[str, Path]:
         """Map profile names to their folders, as Jellyfin Desktop records them."""

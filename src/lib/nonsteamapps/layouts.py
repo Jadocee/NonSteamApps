@@ -228,9 +228,26 @@ def _localsend(source: str, group: vdf.Pairs, base: Dict[str, vdf.Pairs]) -> vdf
     return group
 
 
+def _click(group: vdf.Pairs, bindings: List[str]) -> None:
+    """Make a stick's press send ``bindings``, whether or not its group already has a press."""
+    inputs = _find(group, "inputs")
+    if not isinstance(inputs, list):
+        return
+    press = [("activators", [("Full_Press", [("bindings", [("binding", binding) for binding in bindings])])])]
+    inputs[:] = [(name, value) for name, value in inputs if name != "click"] + [("click", press)]
+
+
 def _jellyfin(source: str, group: vdf.Pairs, base: Dict[str, vdf.Pairs]) -> vdf.Pairs:
-    if source == "joystick" and "dpad" in base:
-        group = _stick_as_dpad(group, base)
+    if source == "joystick":
+        if "dpad" in base:
+            group = _stick_as_dpad(group, base)
+        _click(group, ["key_press LEFT_CONTROL, Previous chapter", "key_press B"])
+    elif source == "right_joystick":
+        _click(group, ["key_press LEFT_CONTROL, Next chapter", "key_press G"])
+    elif source == "left_trigger":
+        group = _full_pull(group, "key_press L, Subtitles")
+    elif source == "right_trigger":
+        group = _full_pull(group, "key_press A, Audio track")
     elif source == "button_diamond":
         _bind(group, "button_a", ["key_press RETURN, Select"])
         _bind(group, "button_b", ["key_press ESCAPE, Back"])
@@ -457,10 +474,10 @@ EMULATOR = Layout(
 JELLYFIN = Layout(
     slug="jellyfin",
     title="Jellyfin (NonSteamApps)",
-    description="D-pad or left stick to move, A to select, B to go back (hold for home), Y to search, L1 and R1 to rewind and fast forward, Menu to play or pause, hold Menu to quit, View for home, X for the keyboard",
+    description="D-pad or left stick to move, A to select, B to go back (hold for home), Y to search, L1 and R1 to rewind and fast forward, L2 for the next subtitles, R2 for the next audio track, L3 and R3 for the previous and next chapter, Menu to play or pause, hold Menu to quit, View for home, X for the keyboard",
     base="controller_neptune_webbrowser.vdf",
     change=_jellyfin,
-    revision="2",
+    revision="3",
 )
 LOCALSEND = Layout(
     slug="localsend",

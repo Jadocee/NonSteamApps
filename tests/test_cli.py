@@ -579,7 +579,7 @@ class LaunchTests(CliTestCase):
         self.assertEqual(argv, [self.fake.command, "run", "org.localsend.localsend_app"])
         settings = self.home / ".var/app/org.localsend.localsend_app/data/org.localsend.localsend_app/shared_preferences.json"
         self.assertEqual(json.loads(settings.read_text())["flutter.ls_color"], "oled")
-        self.assertEqual(json.loads(settings.read_text())["flutter.ls_whats_new"], "1.18.2")
+        self.assertEqual(json.loads(settings.read_text())["flutter.ls_whats_new"], "1.19.0")
         settings.write_text(json.dumps({"flutter.ls_theme": "light", "flutter.ls_color": "localsend"}))
         self.launch("localsend", "--steam-account", str(ALPHA))
         self.assertEqual(json.loads(settings.read_text()), {"flutter.ls_theme": "light", "flutter.ls_color": "localsend"})

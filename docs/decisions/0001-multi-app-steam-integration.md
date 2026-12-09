@@ -1172,6 +1172,39 @@ The owner answered the open questions. Where these answers differ from the text 
     - **Not verified:** on a Steam Machine or a Steam Deck. The tests cover a second install, `list`, `remove --keep-app` and a removal afterwards, an app installed system-wide, and a record from before 3.2.1.
     - **Checks**, all passing: lint, the unit tests and the sandbox, on Ubuntu 26.04.1; the unit tests and the sandbox, on SteamOS 3.9 and on SteamOS 3.10; and a real install of LocalSend from Flathub and its removal, which uninstalled it, on SteamOS 3.9. The keyring, Flathub and artwork checks cover nothing this changes.
 
+116. **Jellyfin on a TV: buttons, playback, sound and decoding (owner request, owner decisions); version 3.3.0.** The owner asked for the Jellyfin experience to be improved. Of the changes offered, the owner chose all four: more buttons, playback defaults for a TV, surround sound and hardware decoding.
+    - **What Jellyfin Desktop 2.1.0-pre2 offers:**
+      - **Settings:** a profile keeps its settings in `jellyfin-desktop.conf`: JSON with `version` 7 and `sections` holding every value, defaults included. A file of another version is moved to `.broken` and replaced with the defaults [322].
+      - **Key maps:** it reads key maps from the profile's `inputmaps` folder besides its own, and adds the actions of every map whose `idmatcher` matches an input. Its keyboard names a key as Qt does [322].
+      - **Media keys and the screen:** its keyboard map already takes the media keys `cecd` types for the TV remote's playback buttons [322], and it asks to keep the screen on while it plays, which Steam honours since October (item 87).
+      - **Transcoding:** it plays 4K, HDR, HEVC and AV1 without transcoding by default; only Dolby Vision is transcoded by the server [322].
+    - **Buttons:**
+      - **TV remote:** Qt names `XF86Red` to `XF86Blue` `Red` to `Blue`, and `XF86ChannelUp` and `XF86ChannelDown` `Channel Up` and `Channel Down` [323]. SteamOS's keymap gives the keys `cecd` types for those buttons (`KEY_RED` to `KEY_BLUE`, `KEY_CHANNELUP`, `KEY_CHANNELDOWN`) those keysyms [324]. So `inputmaps/nonsteamapps-tv-remote.json`, under a name of its own, gives red the next subtitles, green the next audio track, and yellow, blue and the channel buttons the previous and next chapter. These are the actions Jellyfin's own map for HDMI-CEC remotes uses [322].
+      - **Controller:** the Jellyfin layout, revision 3, gives L2 and R2, when pulled all the way, the next subtitles (`L`) and audio track (`A`), and L3 and R3 the previous and next chapter (Ctrl+B and Ctrl+G) [322].
+      - **Change from the offer:** chapters rather than items, as no map of Jellyfin's uses its `next` action, so it could not be confirmed. R2 was the pointer's click in the Web Browser layout; the right trackpad still clicks.
+    - **Playback:** subtitles Large (42) with a Large outline (4), a 500 MB stream buffer for 4K, HEVC allowed and preferred when the server transcodes, and Hardware Decoding **Enabled**, which mpv runs as `hwdec=auto`.
+      - **Decoding:** Jellyfin probes mpv's preferred interop and uses EGL when it is `vaapi-egl`, so VA-API decodes straight to the picture [322].
+      - **Correction to the offer:** it said forced transcoding of 4K, HDR and HEVC would go. Jellyfin's defaults already leave those off, which NonSteamApps keeps.
+    - **Sound:** at each start, NonSteamApps reads the ELD of the HDMI output behind PipeWire's default sink. Linux prints it with `monitor_present`, `eld_valid`, `monitor_name`, and each audio descriptor's coding type and channels [325]. NonSteamApps then sets Jellyfin to match:
+      - **A sink in 5.1 or 7.1:** device type HDMI, those channels, and passthrough of every format the device plays. Dolby TrueHD and DTS-HD go through only on eight channels, which their high bit rate needs.
+      - **A sink in stereo, as SteamOS sets HDMI:** a device that plays Dolby Digital gets type S/PDIF with Dolby Digital and DTS passed through. Jellyfin then encodes other multichannel sound to Dolby Digital, but only with that type and Dolby Digital passthrough on [322].
+      - **The sink's formats:** PipeWire's sink plays only PCM until formats are allowed, so NonSteamApps allows them with `pactl set-sink-formats` and keeps the sink's earlier formats for the uninstall. SteamOS ships `pactl` with libpulse 17, which also lists sinks as JSON [324].
+      - **A refused format:** it stays off. Jellyfin's Dolby Digital encoding needs Dolby Digital passed through, so without it the sound is stereo, never silent.
+      - **Channels and the server:** Jellyfin's channel setting also tells the server how many channels to send when it transcodes [322].
+    - **Your own values:** each value is set where it is missing, still what NonSteamApps last wrote (`nonsteamapps.json` in the profile), or Jellyfin's default where NonSteamApps never wrote it. So a value changed in Jellyfin's settings, a default chosen again included, stays. An install sets the playback values back, as item 26's rule has it; the sound follows the device at each start.
+    - **Trade-offs:**
+      - The HDMI output keeps the formats allowed while Jellyfin is closed, which changes nothing for programs that send PCM.
+      - Sound changed to another output while Jellyfin runs keeps Jellyfin's earlier choice until it starts again.
+      - Two displays on one card count as the formats both play.
+      - Dolby Digital Plus is encoded to Dolby Digital on a stereo sink, losing Atmos.
+    - **Not chosen:** switching the HDMI output to a 5.1 or 7.1 profile, which would change the sound of every program; and the server's `next` item on a button.
+    - **Not verified:** on a Steam Machine:
+      - the coloured buttons through gamescope;
+      - passthrough through PipeWire to a soundbar or receiver;
+      - VA-API's interop in Game Mode.
+      The tests cover the ELD, the sink's JSON and formats, each plan, the values kept and set, the key map, the layout, a launch, an install and the uninstall putting the formats back.
+    - **Checks:** see below.
+
 Still open: Maximum Game Resolution (the rest of migration phase 4).
 
 ## Sources
@@ -1512,3 +1545,7 @@ Still open: Maximum Game Resolution (the rest of migration phase 4).
 319. [SteamOS Manager](https://gitlab.steamos.cloud/holo/steamos-manager/-/tree/v26.4.1) 26.4.1, from its source package, as in [141]: `steamos-manager/src/cec.rs` (`get_enabled_state` and `get_enable_control` read `Uinput`; `set_enable_control`, `set_wake_tv`, `set_suspend_tv` and `set_suspend_device` write all four values that `get_config` reads back to `99-steamos-manager.toml`, then call `Reload`; `wake_tv` calls `Daemon1.Wake`), `steamos-manager/src/manager/user.rs` (`HdmiCec2.MakeActive` calls `wake_tv`) and `steamos-manager-proxy/src/hdmi_cec2.rs`
 320. [input-linux](https://crates.io/crates/input-linux/0.7.1) 0.7.1, the version `cecd` 0.3.0's `Cargo.lock` names, from SteamOS Manager 26.4.1's source package: `src/keys.rs` (`Key::Reserved` is 0) and `src/macros.rs` (`Key::from_code`, behind `TryFrom<u16>`, takes 0 up to `KEY_CNT`)
 321. [Linux](https://github.com/torvalds/linux/blob/v6.18/drivers/input/input.c) v6.18, `drivers/input/input.c`: `input_register_device` clears `KEY_RESERVED` ("not supposed to be transmitted to userspace"), and `input_handle_event` passes on a key only where the device's `keybit` has it
+322. [Jellyfin Desktop](https://github.com/jellyfin/jellyfin-desktop/tree/v2.1.0-pre2) at v2.1.0-pre2, as Flathub builds it (`0ff0fc6`, unchanged on 9 December 2026), and `main` at `0be0459` (5 December 2026), five commits on: `resources/settings/settings_description.json` (`version` 7, the values, defaults and choices), `src/settings/SettingsComponent.cpp` (`loadConf`, `saveSettings`), `src/player/PlayerComponent.cpp` (`setAudioConfiguration`, the Dolby Digital encoding for S/PDIF, `hwdec`), `src/player/OpenGLDetect.cpp` (`vaapi-egl` and `xcb_egl`), `src/input/InputMapping.cpp` (the profile's `inputmaps`), `src/ui/EventFilter.cpp` (Qt's key names), `resources/inputmaps/keyboard.json` and `cec.json`, `native/inputPlugin.js`, `native/nativeshell.js` (the device profile, `MaxAudioChannels`), `src/power/PowerComponent.cpp`, and the Flatpak's `--talk-name=org.freedesktop.ScreenSaver`
+323. [Qt](https://github.com/qt/qtbase/tree/v6.11.0) 6.11.0: `src/gui/platform/unix/qxkbcommon.cpp` (`XF86Red` to `Qt::Key_Red`, and the other colours) and `src/gui/kernel/qkeysequence.cpp` (their names, `Red` to `Blue`, `Channel Up`, `Media Rewind`, `Media Fast Forward`)
+324. SteamOS 3.9's packages in the test image on 9 December 2026: `xkeyboard-config` 2.48 (`symbols/inet`: `KEY_RED` to `XF86Red` and so on, `KEY_CHANNELUP` to `XF86ChannelUp`), `libpulse` 17.0 (`pactl`), PipeWire 1.6.8 and WirePlumber 0.5
+325. [Linux](https://github.com/torvalds/linux/tree/v6.18) v6.18: `sound/hda/codecs/hdmi/eld.c` (`snd_hdmi_print_eld_info`) and `sound/core/pcm_drm_eld.c` (`snd_print_eld_info`: `sad<N>_coding_type`, `sad<N>_channels`, `monitor_name`, `sad_count`, and the coding types' names, 0x2 AC-3 to 0xc MLP)

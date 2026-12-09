@@ -61,21 +61,16 @@ def _json(value: object) -> object:
 class JsonSettings:
     """Values for one of an app's JSON settings files, at ``file`` in its data folder.
 
-    ``new`` are further values a file NonSteamApps creates starts with. ``legacy`` is an older location of the
-    file, used instead while ``file``'s folder does not exist and the older one's does, as the app itself does.
+    ``new`` are further values a file NonSteamApps creates starts with.
     """
 
     file: str
     values: Tuple[Tuple[str, object], ...]
     new: Tuple[Tuple[str, object], ...] = ()
-    legacy: str = ""
 
     def target(self, folder: Path) -> Path:
         """The file the app reads its settings from in ``folder``."""
-        current = Path(folder) / self.file
-        if self.legacy and not current.parent.exists() and (Path(folder) / self.legacy).parent.exists():
-            return Path(folder) / self.legacy
-        return current
+        return Path(folder) / self.file
 
     def apply(self, folder: Path) -> Optional[bool]:
         """Write the values into the file, keeping its other settings; return whether it changed.
@@ -447,8 +442,7 @@ ELEMENT_SETTINGS = JsonSettings("electron-config.json", (("minimizeToTray", Fals
 LOCALSEND_SETTINGS = JsonSettings(
     "data/org.localsend.localsend_app/shared_preferences.json",
     (("flutter.ls_theme", "dark"), ("flutter.ls_color", "oled")),
-    new=(("flutter.ls_whats_new", SeenVersion("1.18.2")),),
-    legacy="data/localsend_app/shared_preferences.json",
+    new=(("flutter.ls_whats_new", SeenVersion("1.19.0")),),
 )
 DISCORD_SETTINGS = JsonSettings("discord/settings.json", (("MINIMIZE_TO_TRAY", False),))
 BITWARDEN_SETTINGS = JsonSettings(

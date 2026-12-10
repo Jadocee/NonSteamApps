@@ -33,6 +33,19 @@ def fake_exec(file, argv):
     raise Exec(argv)
 
 
+ELD_SOUNDBAR = """monitor_present		1
+eld_valid		1
+monitor_name		Soundbar
+sad_count		3
+sad0_coding_type	[0x1] LPCM
+sad0_channels		2
+sad1_coding_type	[0x2] AC-3
+sad1_channels		6
+sad2_coding_type	[0x7] DTS
+sad2_channels		6
+"""
+
+
 class CliTestCase(unittest.TestCase):
     self_update = False
 
@@ -84,6 +97,8 @@ class CliTestCase(unittest.TestCase):
         self.reload_cecd = mock.MagicMock(return_value=True)
         patches.append(mock.patch("nonsteamapps.remote.reload_cecd", self.reload_cecd))
         self.remote_calls = []
+        self.pactl = mock.MagicMock(return_value=None)
+        patches.append(mock.patch("nonsteamapps.hdmiaudio._pactl", self.pactl))
         patches.append(mock.patch("nonsteamapps.remotekeys._available", return_value=True))
         patches.append(mock.patch("nonsteamapps.remotekeys._systemctl", side_effect=self.remote_systemctl))
         for patch in patches:
@@ -513,6 +528,47 @@ class LaunchTests(CliTestCase):
         self.launch("jellyfin", f"--steam-account={BETA}")
         self.assertEqual(len(self.fake.calls("run")), 1)
 
+    def test_jellyfin_gets_tv_playback_the_sound_hdmi_offers_and_the_remotes_buttons_in_each_profile(self):
+        asound = Path(self.tmp.name) / "asound"
+        (asound / "card1").mkdir(parents=True)
+        (asound / "card1" / "eld#0.0").write_text(ELD_SOUNDBAR)
+        sink = {"index": 52, "name": "alsa_output.pci-0000_03_00.1.hdmi-stereo", "sample_specification": "s32le 2ch 48000Hz",
+                "properties": {"alsa.card": "1", "device.profile.name": "hdmi-stereo"}, "formats": ["pcm"]}
+        sinks = [sink]
+
+        def pactl(args):
+            if args[0] == "get-default-sink":
+                return sink["name"] + "\n"
+            if args[:3] == ["--format=json", "list", "sinks"]:
+                return json.dumps(sinks)
+            if args[0] == "set-sink-formats":
+                sink["formats"] = [part.strip() for part in args[2].split(";")]
+                return ""
+            return None
+
+        self.pactl.side_effect = pactl
+        with mock.patch("nonsteamapps.hdmiaudio.ASOUND", asound):
+            self.launch("jellyfin", f"--steam-account={BETA}")
+        folder = apps.by_id("jellyfin").profile.account_folder(apps.by_id("jellyfin").home(self.home), BETA)
+        conf = json.loads((folder / "jellyfin-desktop.conf").read_text())
+        self.assertEqual(conf["version"], 7)
+        self.assertEqual(conf["sections"]["audio"], {"devicetype": "spdif", "channels": "5.1,2.0", "passthrough.ac3": True,
+                                                     "passthrough.dts": True, "passthrough.eac3": False, "passthrough.dts-hd": False,
+                                                     "passthrough.truehd": False})
+        self.assertEqual((conf["sections"]["subtitles"]["size"], conf["sections"]["video"]["hardwareDecoding"]), (42, "enabled"))
+        self.assertEqual(sink["formats"], ["pcm", "ac3-iec61937", "dts-iec61937"])
+        self.assertEqual(json.loads((folder / "inputmaps" / "nonsteamapps-tv-remote.json").read_text())["mapping"]["Red"], "cycle_subtitles")
+        conf["sections"]["subtitles"]["size"] = 24
+        (folder / "jellyfin-desktop.conf").write_text(json.dumps(conf))
+        with mock.patch("nonsteamapps.hdmiaudio.ASOUND", asound):
+            self.launch("jellyfin", f"--steam-account={BETA}")
+        self.assertEqual(json.loads((folder / "jellyfin-desktop.conf").read_text())["sections"]["subtitles"]["size"], 24)
+        self.install("jellyfin")
+        self.assertEqual(json.loads((folder / "jellyfin-desktop.conf").read_text())["sections"]["subtitles"]["size"], 42)
+        self.assertEqual(self.run_cli("uninstall", "--yes"), 0, self.errors)
+        self.assertEqual(sink["formats"], ["pcm"])
+        self.assertIn("Put back the sound formats the HDMI output allowed before NonSteamApps set it up for Jellyfin", self.errors)
+
     def test_falls_back_to_shared_data_when_jellyfin_cannot_create_a_profile(self):
         with mock.patch.dict(os.environ, {"FAKE_FLATPAK_FAIL": "run"}):
             argv, _ = self.launch("jellyfin", "--steam-account", str(ALPHA))
@@ -523,7 +579,7 @@ class LaunchTests(CliTestCase):
         self.assertEqual(argv, [self.fake.command, "run", "org.localsend.localsend_app"])
         settings = self.home / ".var/app/org.localsend.localsend_app/data/org.localsend.localsend_app/shared_preferences.json"
         self.assertEqual(json.loads(settings.read_text())["flutter.ls_color"], "oled")
-        self.assertEqual(json.loads(settings.read_text())["flutter.ls_whats_new"], "1.18.2")
+        self.assertEqual(json.loads(settings.read_text())["flutter.ls_whats_new"], "1.19.0")
         settings.write_text(json.dumps({"flutter.ls_theme": "light", "flutter.ls_color": "localsend"}))
         self.launch("localsend", "--steam-account", str(ALPHA))
         self.assertEqual(json.loads(settings.read_text()), {"flutter.ls_theme": "light", "flutter.ls_color": "localsend"})
@@ -2135,8 +2191,10 @@ class LichiiTests(CliTestCase):
         self.assertEqual(environ["QT_QPA_PLATFORM"], "xcb")
         settings = (folder / "user/config/qt-config.ini").read_text()
         for line in ("check_for_updates=false", "fullscreen=true", f"Paths\\gamedirs\\4\\path={switch}", f"Paths\\gamedirs\\5\\path={games}",
-                     "backend=1", "astc_recompression=2"):
+                     "backend=1", "astc_recompression=2", "theme=lichii"):
             self.assertIn(line + "\n", settings)
+        self.assertNotIn("colorful_dark", settings)
+        self.assertEqual((lichii.build_number(tag), "last_seen_release" in settings), (0, False))
         self.assertIn("player_0_button_a=", settings)
         self.assertTrue(switch.is_dir() and games.is_dir())
         self.assertEqual((folder / "user/keys/prod.keys").read_text(), "header_key = 00\n")
@@ -2182,6 +2240,9 @@ class LichiiTests(CliTestCase):
             self.assertEqual(cli._lichii(self.paths).current(), installed)
             self.assertEqual(self.run_cli("update"), 0, self.errors)
         self.assertIn("Updated Lichii to build 84", self.errors)
+        self.launch_lichii()
+        settings = (self.paths.profile("lichii", ALPHA) / "user/config/qt-config.ini").read_text()
+        self.assertIn("last_seen_release\\default=false\nlast_seen_release=84\n", settings)
         self.assertEqual(self.run_cli("rollback", "lichii"), 0, self.errors)
         self.assertEqual(cli._lichii(self.paths).current(), installed)
         self.assertEqual(self.run_cli("doctor"), 0)

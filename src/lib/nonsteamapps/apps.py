@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from . import device, nx2
+from . import device, jellyfin, nx2
 from .display import TV_HEIGHT
 from .fsutil import atomic_write_bytes, atomic_write_json
 from .layouts import BITWARDEN, BOTTLES, BROWSER, DISCORD, ELEMENT, EMULATOR, FILES, JELLYFIN, LOCALSEND, MINECRAFT, REMOTE_PLAY, SIGNAL, TOOLS, VLC, YOUTUBE
@@ -61,21 +61,16 @@ def _json(value: object) -> object:
 class JsonSettings:
     """Values for one of an app's JSON settings files, at ``file`` in its data folder.
 
-    ``new`` are further values a file NonSteamApps creates starts with. ``legacy`` is an older location of the
-    file, used instead while ``file``'s folder does not exist and the older one's does, as the app itself does.
+    ``new`` are further values a file NonSteamApps creates starts with.
     """
 
     file: str
     values: Tuple[Tuple[str, object], ...]
     new: Tuple[Tuple[str, object], ...] = ()
-    legacy: str = ""
 
     def target(self, folder: Path) -> Path:
         """The file the app reads its settings from in ``folder``."""
-        current = Path(folder) / self.file
-        if self.legacy and not current.parent.exists() and (Path(folder) / self.legacy).parent.exists():
-            return Path(folder) / self.legacy
-        return current
+        return Path(folder) / self.file
 
     def apply(self, folder: Path) -> Optional[bool]:
         """Write the values into the file, keeping its other settings; return whether it changed.
@@ -447,8 +442,7 @@ ELEMENT_SETTINGS = JsonSettings("electron-config.json", (("minimizeToTray", Fals
 LOCALSEND_SETTINGS = JsonSettings(
     "data/org.localsend.localsend_app/shared_preferences.json",
     (("flutter.ls_theme", "dark"), ("flutter.ls_color", "oled")),
-    new=(("flutter.ls_whats_new", SeenVersion("1.18.2")),),
-    legacy="data/localsend_app/shared_preferences.json",
+    new=(("flutter.ls_whats_new", SeenVersion("1.19.0")),),
 )
 DISCORD_SETTINGS = JsonSettings("discord/settings.json", (("MINIMIZE_TO_TRAY", False),))
 BITWARDEN_SETTINGS = JsonSettings(
@@ -506,12 +500,22 @@ NX2_GRAPHICS = (
     *_eden_default("Renderer", "accelerate_astc", "1"),
     *_eden_setting("Renderer", "astc_recompression", "2"),
 )
-LICHII_TV = (*EDEN_TV, *_eden_setting("UI", "check_for_updates", "false"))
+LICHII_TV = (
+    *(entry for entry in EDEN_TV if not entry[1].startswith("theme")),
+    *_eden_setting("UI", "theme", "lichii"),
+    *_eden_setting("UI", "check_for_updates", "false"),
+)
 LICHII_GRAPHICS = (
     *EDEN_GRAPHICS,
     *_eden_default("Renderer", "accelerate_astc", "1"),
     *_eden_default("Renderer", "astc_recompression", "2"),
 )
+def lichii_seen(build: int) -> IniSettings:
+    """Lichii's record of the newest build whose "What's new" it has shown, set to ``build``, so that a start of that
+    build opens without it, as a new data folder's first start does."""
+    return IniSettings("user/config/qt-config.ini", _eden_setting("UI", "last_seen_release", str(build)))
+
+
 PRISM_SETTINGS = IniSettings(
     "prismlauncher.cfg",
     tuple(("General", key, value) for key, value in (
@@ -740,8 +744,20 @@ class JellyfinProfile:
         return None
 
     def reset(self, app_home: Path, shared: bool = False) -> List[Path]:
-        """Jellyfin Desktop takes its TV layout from its arguments, so there is nothing to put back."""
-        return []
+        """Put NonSteamApps' playback settings and the TV remote's key map back in each Steam account's profile (see
+        :mod:`jellyfin`); Jellyfin takes its TV layout from its arguments."""
+        changed = []
+        for name, folder in self.profiles(app_home).items():
+            if not _STEAM_PROFILE.match(name):
+                continue
+            settings = jellyfin.apply(folder, jellyfin.TV, force=True)
+            if jellyfin.place_key_map(folder) or settings:
+                changed.append(folder)
+        return changed
+
+    def account_folder(self, app_home: Path, account: int) -> Optional[Path]:
+        """The folder of the Steam account's profile, once it exists."""
+        return self.profiles(app_home).get(self.name(account))
 
     def profiles(self, app_home: Path) -> Dict[str, Path]:
         """Map profile names to their folders, as Jellyfin Desktop records them."""

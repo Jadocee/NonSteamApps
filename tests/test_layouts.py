@@ -207,6 +207,11 @@ class FilesLayoutTests(unittest.TestCase):
             self.assertEqual(bindings(switch, layouts.MENU, "Long_Press"), ["key_press LEFT_CONTROL, Quit", "key_press Q"])
             self.assertEqual((find(found["joystick"], "mode"), bindings(found["joystick"], "dpad_west")), ("dpad", ["key_press LEFT_ARROW, ⏪"]))
             self.assertEqual(bindings(found["dpad"], "dpad_north"), ["key_press UP_ARROW, ⏫"])
+            self.assertEqual(bindings(found["joystick"], "click"), ["key_press LEFT_CONTROL, Previous chapter", "key_press B"])
+            self.assertEqual([bindings(found[trigger], "click") for trigger in ("left_trigger", "right_trigger")],
+                             [["key_press L, Subtitles"], ["key_press A, Audio track"]])
+            self.assertNotIn("edge", dict(find(found["left_trigger"], "inputs")))
+            self.assertEqual(layouts.JELLYFIN.revision, "3")
 
     def test_bitwarden_moves_with_the_d_pad_and_left_stick_and_reaches_what_its_hidden_menu_holds(self):
         found = groups(layouts.build(layouts.BITWARDEN, self.read(layouts.BITWARDEN.base), self.read("controller_xboxone_gamepad_joystick.vdf")))

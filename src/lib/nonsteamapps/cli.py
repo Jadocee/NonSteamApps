@@ -16,7 +16,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import (
     __version__, appmenu, apps, artwork, browser, cecwatch, collection, compat, config, controllers, desktop, device, devtools, display,
-    kyty, layouts, lichii, links, nx2, onpath, polkit, presence, remote, remotekeys, selfupdate, signin, sleepwatch, steam, steamclient, timer, ui, x11,
+    hdmiaudio, jellyfin, kyty, layouts, lichii, links, nx2, onpath, polkit, presence, remote, remotekeys, selfupdate, signin, sleepwatch, steam,
+    steamclient, timer, ui, x11,
 )
 from . import account as accounts
 from .apps import App
@@ -873,6 +874,8 @@ def _remove_apps(paths: Paths, flatpak: Flatpak, record: Record, chosen: Sequenc
         _close_ports(record, chosen)
         _remove_polkit_actions(paths, record, chosen)
         _uninstall_flatpaks(flatpak, record, chosen)
+        if any(isinstance(app.profile, apps.JellyfinProfile) for app in chosen):
+            _restore_sound(paths)
     for app in chosen:
         record.discard(app.id)
     record.save()
@@ -1113,6 +1116,7 @@ def cmd_launch(argv: Sequence[str], paths: Paths, flatpak: Flatpak) -> int:
             account = None
     if not account and app.profile:
         app.profile.prepare_shared(app.home(paths.home))
+    _jellyfin(paths, app, account)
     for wanted in app.settings:
         if not wanted.target(app.home(paths.home)).exists():
             apps.seen_as(wanted, _installed_version(flatpak, app) if apps.wants_version(wanted) else "").apply(app.home(paths.home))
@@ -1148,6 +1152,29 @@ def cmd_launch(argv: Sequence[str], paths: Paths, flatpak: Flatpak) -> int:
         return _serve_links(paths, app, account, command, settings, game_mode, channel)
     os.execvp(command[0], command)
     return EXIT_ERROR
+
+
+def _jellyfin(paths: Paths, app: App, account: Optional[int]) -> None:
+    """Set Jellyfin's playback, sound and TV remote buttons in the Steam account's profile, where they are untouched, with
+    the sound chosen for the device on HDMI now (see :mod:`jellyfin` and :mod:`hdmiaudio`)."""
+    if not isinstance(app.profile, apps.JellyfinProfile) or not account:
+        return
+    folder = app.profile.account_folder(app.home(paths.home), account)
+    if folder is None:
+        return
+    plan, line = hdmiaudio.choose(paths.state / hdmiaudio.RECORD)
+    print(f"  {line}")
+    changed = jellyfin.apply(folder, [*jellyfin.TV, *jellyfin.sound(plan)])
+    if jellyfin.place_key_map(folder):
+        changed.append("the TV remote's buttons")
+    if changed:
+        print(f"  set {', '.join(changed)} in the profile")
+
+
+def _restore_sound(paths: Paths) -> None:
+    """Put back the formats HDMI outputs allowed before Jellyfin's sound needed more."""
+    if hdmiaudio.restore(paths.state / hdmiaudio.RECORD):
+        ui.ok("Put back the sound formats the HDMI output allowed before NonSteamApps set it up for Jellyfin")
 
 
 def _follow_remote(app: App, settings: Dict[str, str]) -> None:
@@ -1531,6 +1558,9 @@ def _launch_lichii(paths: Paths, app: App, account: Optional[int], extra: Sequen
     _games_folder(paths, app, account)
     game_mode = steamclient.in_game_mode()
     _console_mode(paths, app, account, settings, game_mode)
+    build = lichii.build_number(runtime.current() or "")
+    if build and apps.lichii_seen(build).apply(folder):
+        print(f"  recorded build {build}'s news as seen, so that Lichii opens without its What's new")
     factor = _app_scale(settings, game_mode, app)
     variables = dict(app.env)
     if factor:
@@ -1972,6 +2002,7 @@ def cmd_uninstall(args, paths: Paths, flatpak: Flatpak) -> int:
     if paths.nx2.exists():
         _nx2(paths, flatpak).remove()
     _restore_remote(paths)
+    _restore_sound(paths)
     timer.remove(paths)
     shutil.rmtree(paths.state, ignore_errors=True)
     _unlink_kyty_homes(paths)

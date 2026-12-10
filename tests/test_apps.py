@@ -711,23 +711,21 @@ class ProfileTests(unittest.TestCase):
         current = home / "data/org.localsend.localsend_app/shared_preferences.json"
         self.assertEqual(settings.target(home), current)
         self.assertTrue(settings.apply(home))
-        self.assertEqual(json.loads(current.read_text()), {"flutter.ls_whats_new": "1.18.2", "flutter.ls_theme": "dark", "flutter.ls_color": "oled"})
+        self.assertEqual(json.loads(current.read_text()), {"flutter.ls_whats_new": "1.19.0", "flutter.ls_theme": "dark", "flutter.ls_color": "oled"})
         current.unlink()
         self.assertTrue(apps.wants_version(settings))
-        self.assertTrue(apps.seen_as(settings, "1.19.0").apply(home))
-        self.assertEqual(json.loads(current.read_text())["flutter.ls_whats_new"], "1.19.0")
+        self.assertTrue(apps.seen_as(settings, "1.19.1").apply(home))
+        self.assertEqual(json.loads(current.read_text())["flutter.ls_whats_new"], "1.19.1")
         self.assertIs(apps.seen_as(settings, ""), settings)
         self.assertIs(apps.seen_as(apps.DISCORD_SETTINGS, "1.0.171"), apps.DISCORD_SETTINGS)
         current.unlink()
         current.parent.rmdir()
         legacy = home / "data/localsend_app/shared_preferences.json"
         legacy.parent.mkdir(parents=True)
-        legacy.write_text(json.dumps({"flutter.ls_version": 3, "flutter.ls_theme": "light", "flutter.ls_alias": "Deck"}))
-        self.assertEqual(settings.target(home), legacy)
+        legacy.write_text(json.dumps({"flutter.ls_theme": "light"}))
+        self.assertEqual(settings.target(home), current)
         self.assertTrue(settings.apply(home))
-        self.assertEqual(json.loads(legacy.read_text()),
-                         {"flutter.ls_version": 3, "flutter.ls_theme": "dark", "flutter.ls_alias": "Deck", "flutter.ls_color": "oled"})
-        self.assertFalse(current.parent.exists())
+        self.assertEqual(json.loads(legacy.read_text()), {"flutter.ls_theme": "light"})
 
     def test_each_bitwarden_folder_starts_dark_and_quitting_when_closed(self):
         bitwarden = apps.by_id("bitwarden")
